@@ -1,6 +1,6 @@
 // Network first (so updates arrive straight away), cached copy when offline or slow.
-const CACHE = 'nutrilog-v1';
-const FILES = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/foods.js', 'js/parser.js', 'js/nutrition.js', 'js/store.js', 'fonts/manrope.woff2', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
+const CACHE = 'nutrilog-v2';
+const FILES = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/foods.js', 'js/parser.js', 'js/nutrition.js', 'js/store.js', 'js/cloud.js', 'js/cloud-config.js', 'fonts/manrope.woff2', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys()
   .then(keys => Promise.all(keys.filter(k => k.startsWith('nutrilog-') && k !== CACHE).map(k => caches.delete(k))))

@@ -1,1 +1,1 @@
-{ "name": "nutrition-tracker", "private": true, "type": "module", "scripts": { "test": "node --test tests/core.test.js", "start": "python -m http.server 8080" } }
+{ "name": "nutrition-tracker", "private": true, "type": "module", "scripts": { "test": "node --test tests/core.test.js tests/store.test.js", "start": "python -m http.server 8080" } }

@@ -2,6 +2,7 @@ import { FOODS, CAT_EMOJI } from './foods.js';
 import { parseMeal, searchFoods, scale, fmt, MAX_GRAMS } from './parser.js';
 import { targets, ACTIVITY, GOAL, GENDER, bmi } from './nutrition.js';
 import * as store from './store.js';
+import * as cloud from './cloud.js';
 
 /* ---------- helpers ---------- */
 const $ = (s, root = document) => root.querySelector(s);
@@ -49,20 +50,29 @@ let allFoods = [];
 const refreshFoods = () => { allFoods = [...state.custom, ...FOODS]; };
 refreshFoods();
 const myTargets = () => targets(state.profile);
-const dayOf = key => state.days[key] || { entries: [], targets: null };
+const dayOf = key => state.days[key] || store.emptyDay();
 const targetsFor = key => key !== todayKey() && dayOf(key).targets?.kcal ? dayOf(key).targets : myTargets();
-const persist = () => { if (!store.save(state)) toast('Could not save. Browser storage is full or turned off.'); };
+const persist = () => { if (!store.save(state)) toast('Could not save. Browser storage is full or turned off.'); syncSoon(); };
+/** Deletes logged food, leaving a marker so other devices delete it too. */
+function removeEntries(key, ids) {
+  const day = state.days[key];
+  if (!day) return;
+  for (const e of day.entries) if (ids.includes(e.id)) day.gone[e.id] = store.stamp(e.m);
+  day.entries = day.entries.filter(e => !ids.includes(e.id));
+  persist();
+}
+function setTargets(day) { const { kcal, p, c, f, b } = myTargets(); day.targets = { kcal, p, c, f, b, m: store.stamp(day.targets?.m) }; }
 const eat = list => list.length && navigator.vibrate?.(8);
 
 function addEntries(list, key = selected) {
-  const day = state.days[key] ||= { entries: [], targets: null };
+  const day = state.days[key] ||= store.emptyDay();
   day.entries.push(...list);
-  if (key === todayKey() || !day.targets) day.targets = (({ kcal, p, c, f, b }) => ({ kcal, p, c, f, b }))(myTargets());
+  if (key === todayKey() || !day.targets) setTargets(day);
   persist();
   navigator.storage?.persist?.().catch(() => {});
   eat(list);
 }
-const makeEntry = (food, grams, label = '') => ({ id: store.uid(), t: Date.now(), foodId: food.id, name: food.name, cat: food.cat, grams, label, n: scale(food.n, grams) });
+const makeEntry = (food, grams, label = '') => ({ id: store.uid(), t: Date.now(), m: store.stamp(), foodId: food.id, name: food.name, cat: food.cat, grams, label, n: scale(food.n, grams) });
 const amountText = e => e.label ? `${e.label} · ${r1(e.grams)} g` : `${r1(e.grams)} g`;
 
 /* ---------- toast & sheet ---------- */
@@ -174,7 +184,7 @@ function bindStep(root, step, d, changed = () => {}) {
 const ORDER = [...Object.keys(STEPS), 'plan'];
 let draft, stepIndex;
 function startOnboarding() {
-  draft = { name: '', gender: '', age: 25, ft: 5, inch: 6, kg: 65, activity: '', goal: '' };
+  draft = { name: cloud.user()?.name.split(' ')[0].slice(0, 30) || '', gender: '', age: 25, ft: 5, inch: 6, kg: 65, activity: '', goal: '' };
   stepIndex = 0;
   $('#app').hidden = true; $('#onboard').hidden = false;
   setTheme('#eef6ef');
@@ -197,7 +207,7 @@ function renderStep() {
   check();
   const advance = () => {
     if (next.disabled) return;
-    if (step === 'plan') { state.profile = { ...draft }; persist(); showApp(); } else { stepIndex++; renderStep(); }
+    if (step === 'plan') { state.profile = { ...draft, m: store.stamp() }; persist(); showApp(); } else { stepIndex++; renderStep(); }
   };
   next.onclick = advance;
   $('form', el).onsubmit = e => { e.preventDefault(); advance(); };
@@ -292,7 +302,7 @@ function selectDay(key) { selected = key; renderHero(); renderPreview(); renderL
 
 const meal = $('#meal');
 let picks = {}; // food chosen from the menu for the text being typed
-const parsed = () => parseMeal(meal.value, allFoods, { ...state.choices, ...picks });
+const parsed = () => parseMeal(meal.value, allFoods, { ...Object.fromEntries(Object.entries(state.choices).map(([q, c]) => [q, c.id])), ...picks });
 function renderQuick() {
   const seen = new Map();
   for (const k of Object.keys(state.days).sort().reverse().slice(0, 30)) for (const e of [...state.days[k].entries].reverse()) if (!seen.has(e.name)) seen.set(e.name, e);
@@ -304,7 +314,7 @@ function renderQuick() {
     b.onclick = () => {
       if (b.dataset.text) { meal.value = [meal.value.trim(), b.dataset.text].filter(Boolean).join(', '); mealChanged(); return; }
       const e = recent[b.dataset.i];
-      commit([{ ...e, id: store.uid(), t: Date.now(), n: { ...e.n } }]);
+      commit([{ ...e, id: store.uid(), t: Date.now(), m: store.stamp(), n: { ...e.n } }]);
     };
   });
 }
@@ -338,15 +348,13 @@ function commit(entries) {
   newIds = new Set();
   const t = sum(entries);
   toast(`Added · ${r1(t.p)} g protein, ${r0(t.kcal)} kcal`, 'Undo', () => {
-    const ids = new Set(entries.map(e => e.id));
-    if (state.days[key]) state.days[key].entries = state.days[key].entries.filter(e => !ids.has(e.id));
-    persist(); render();
+    removeEntries(key, entries.map(e => e.id)); render();
   });
 }
 function submitMeal() {
   const items = parsed(), ok = items.filter(i => i.status === 'ok');
   if (!ok.length) return;
-  for (const i of ok) if (Object.hasOwn(picks, i.query)) state.choices[i.query] = picks[i.query];
+  for (const i of ok) if (Object.hasOwn(picks, i.query)) state.choices[i.query] = { id: picks[i.query], m: store.stamp(state.choices[i.query]?.m) };
   // Anything we could not read stays in the box so it isn't lost.
   meal.value = items.filter(i => i.status !== 'ok' && i.query).map(i => i.query).join(', ');
   picks = {};
@@ -394,19 +402,30 @@ function foodSheet({ food, entry, key = selected }) {
     e.preventDefault();
     if (!(grams > 0 && grams <= MAX_GRAMS)) return;
     closeSheet();
-    if (entry) { Object.assign(entry, { grams, label, n: scale(per100, grams) }); persist(); render(); toast('Updated'); } else commit([makeEntry(food, grams, label)]);
+    if (entry) {
+      // Look it up again: a sync may have replaced the copy this sheet opened with.
+      const day = state.days[key] ||= store.emptyDay(), live = day.entries.find(x => x.id === entry.id);
+      const next = { ...entry, grams, label, n: scale(per100, grams), m: store.stamp(Math.max(entry.m, live?.m || 0, day.gone[entry.id] || 0)) };
+      if (live) Object.assign(live, next); else day.entries.push(next);
+      delete day.gone[entry.id];
+      persist(); render(); toast('Updated'); } else commit([makeEntry(food, grams, label)]);
   };
   if (entry) $('#del', sheet).onclick = () => {
-    const list = state.days[key].entries, at = list.findIndex(x => x.id === entry.id);
-    if (at >= 0) list.splice(at, 1);
-    persist(); closeSheet(); render();
-    toast(`Deleted ${entry.name}`, 'Undo', () => { state.days[key].entries.splice(at, 0, entry); persist(); render(); });
+    removeEntries(key, [entry.id]); closeSheet(); render();
+    toast(`Deleted ${entry.name}`, 'Undo', () => {
+      const day = state.days[key] ||= store.emptyDay();
+      day.entries.push({ ...entry, m: store.stamp(Math.max(entry.m, day.gone[entry.id] || 0)) });
+      day.entries.sort((x, y) => x.t - y.t);
+      delete day.gone[entry.id];
+      persist(); render();
+    });
   };
   live();
 }
 
 function saveCustom(food, query) {
-  state.custom = [food, ...state.custom.filter(f => f.id !== food.id)];
+  state.custom = [{ ...food, m: store.stamp(Math.max(food.m || 0, state.customGone[food.id] || 0)) }, ...state.custom.filter(f => f.id !== food.id)];
+  delete state.customGone[food.id];
   if (query) picks[query] = food.id;
   refreshFoods(); persist();
 }
@@ -431,7 +450,7 @@ function customSheet(food, query = '') {
     saveCustom({ id: food?.id || 'my-' + store.uid(), name, cat: 'custom', custom: true, aliases: [], n, units: piece ? { piece } : {} }, query);
     closeSheet(); render(); toast(`${name} saved`);
   };
-  if (food) $('#del', sheet).onclick = () => { state.custom = state.custom.filter(f => f.id !== food.id); refreshFoods(); persist(); closeSheet(); render(); toast(`Deleted ${food.name}`, 'Undo', () => { saveCustom(food); render(); }); };
+  if (food) $('#del', sheet).onclick = () => { state.custom = state.custom.filter(f => f.id !== food.id); state.customGone[food.id] = store.stamp(food.m); refreshFoods(); persist(); closeSheet(); render(); toast(`Deleted ${food.name}`, 'Undo', () => { saveCustom(food); render(); }); };
 }
 
 function onlineSheet(query = '') {
@@ -550,10 +569,12 @@ function renderMe() {
   $('#me').innerHTML = `<h1>Profile</h1><div class="card me-card"><span class="avatar">${p.name ? esc([...p.name][0].toUpperCase()) : icon('user')}</span><div><b>${esc(p.name || 'Your profile')}</b><span class="muted num">BMI ${fmt(Math.round(bmi(p) * 10) / 10)}</span></div></div>
     <div class="section-head"><h2>Daily targets</h2></div><div class="card plan"><div class="v num">${r0(t.kcal)} <small>kcal</small></div>${quad(t)}</div>${planNote(t)}
     <div class="section-head"><h2>Your details</h2></div><div class="card list">${Object.entries(STEPS).map(([k, s]) => `<button type="button" class="row" data-step="${k}">${orb(s.icon, colors[k])}<span class="t"><b>${s.label}</b></span><span class="muted num">${esc(value[k])}</span>${icon('right')}</button>`).join('')}</div>
-    <div class="section-head"><h2>App and data</h2></div><div class="card list">${installed() ? '' : line('m-install', 'phone', 'green', 'Install app', 'Full screen, works offline')}${line('m-out', 'out', 'p', 'Save a backup', 'Download everything as one file')}${line('m-in', 'in', 'f', 'Restore a backup', 'Adds it to what is already here')}${line('m-erase', 'trash', 'b', 'Erase everything', 'Deletes your profile and history', 'red')}</div>
-    <input type="file" id="m-file" accept=".json,application/json" hidden><p class="note">Your data is saved only in this browser on this device. It does not sync on its own: to move it to another phone or PC, save a backup here and restore it there. Food values are typical averages and vary by brand and recipe.</p>`;
+    <div class="section-head"><h2>App and data</h2></div><div class="card list">${cloud.enabled ? account() : ''}${installed() ? '' : line('m-install', 'phone', 'green', 'Install app', 'Full screen, works offline')}${line('m-out', 'out', 'p', 'Save a backup', 'Download everything as one file')}${line('m-in', 'in', 'f', 'Restore a backup', 'Adds it to what is already here')}${line('m-erase', 'trash', 'b', 'Erase everything', 'Deletes your profile and history', 'red')}${cloud.user() ? line('m-logout', 'back', 'f', 'Log out', 'Your food log stays in your account') : ''}</div>
+    <input type="file" id="m-file" accept=".json,application/json" hidden><p class="note">${cloud.user() ? 'Your food log is saved in your account and on this device, so it also works offline. Log in with the same Google account on any phone or PC to see it there.' : `Your data is saved only in this browser on this device. ${cloud.enabled ? 'Log in to keep it in your account and see it on your other devices.' : 'It does not sync on its own: to move it to another phone or PC, save a backup here and restore it there.'}`} Food values are typical averages and vary by brand and recipe.</p>`;
   $$('[data-step]', $('#me')).forEach(b => { b.onclick = () => editStep(b.dataset.step); });
   if ($('#m-install')) $('#m-install').onclick = install;
+  if ($('#m-account')) $('#m-account').onclick = () => { if (cloud.user() && !cloud.user().expired) syncNow(true); else cloud.signIn(); };
+  if ($('#m-logout')) $('#m-logout').onclick = logOut;
   $('#m-out').onclick = backup;
   $('#m-in').onclick = () => $('#m-file').click();
   $('#m-file').onchange = async e => {
@@ -562,14 +583,14 @@ function renderMe() {
     try {
       const raw = JSON.parse(await file.text());
       if (!raw || typeof raw.days !== 'object' || !('profile' in raw)) throw new Error('not a backup');
-      state = store.merge(state, raw); refreshFoods(); persist(); render(); toast('Backup restored');
+      state = store.restore(state, raw); refreshFoods(); persist(); render(); toast('Backup restored');
     } catch { toast('That file isn’t a NutriLog backup'); }
     e.target.value = '';
   };
   $('#m-erase').onclick = () => {
-    openSheet('Erase everything?', '<p class="muted">This deletes your profile, your own foods and every day you have logged on this device. It can’t be undone. Save a backup first if you might want it later.</p><div class="btn-row"><button type="button" class="btn soft" data-no>Cancel</button><button type="button" class="btn danger" data-yes>Erase</button></div>');
+    openSheet('Erase everything?', `<p class="muted">This deletes your profile, your own foods and every day you have logged${cloud.user() ? ', on all your devices' : ' on this device'}. It can’t be undone. Save a backup first if you might want it later.</p><div class="btn-row"><button type="button" class="btn soft" data-no>Cancel</button><button type="button" class="btn danger" data-yes>Erase</button></div>`);
     $('[data-no]', sheet).onclick = closeSheet;
-    $('[data-yes]', sheet).onclick = () => { state = store.erase(); refreshFoods(); selected = todayKey(); shown = { kcal: 0, p: 0, c: 0, f: 0, b: 0 }; meal.value = ''; picks = {}; closeSheet(); startOnboarding(); };
+    $('[data-yes]', sheet).onclick = () => { resetScreen(cloud.user() ? store.wipe(state) : store.erase()); if (cloud.user()) persist(); closeSheet(); startOnboarding(); };
   };
 }
 function editStep(step) {
@@ -578,9 +599,9 @@ function editStep(step) {
   bindStep(sheet, step, d);
   $('form', sheet).onsubmit = e => {
     e.preventDefault();
-    state.profile = d;
+    state.profile = { ...d, m: store.stamp(state.profile?.m) };
     const day = state.days[todayKey()];
-    if (day) { const { kcal, p, c, f, b } = myTargets(); day.targets = { kcal, p, c, f, b }; }
+    if (day) setTargets(day);
     persist(); closeSheet(); render(); toast(step === 'name' ? 'Saved' : 'Saved. Your targets are up to date.');
   };
 }
@@ -588,7 +609,7 @@ async function install() {
   if (installEvent) { installEvent.prompt(); await installEvent.userChoice; installEvent = null; return; }
   const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   openSheet('Install app', ios
-    ? '<p>1. In Safari, tap the <b>Share</b> button.</p><p class="after">2. Choose <b>Add to Home Screen</b>, then tap <b>Add</b>.</p><p class="note">Do this before you log much food: the Home Screen app keeps its own separate data. To carry over what you have, save a backup first and restore it there.</p>'
+    ? '<p>1. In Safari, tap the <b>Share</b> button.</p><p class="after">2. Choose <b>Add to Home Screen</b>, then tap <b>Add</b>.</p><p class="note">Do this before you log much food: the Home Screen app keeps its own separate data. ' + (cloud.enabled ? 'Log in there with the same Google account and your food log will appear.' : 'To carry over what you have, save a backup first and restore it there.') + '</p>'
     : '<p>Open your browser’s menu and choose <b>Install app</b> or <b>Add to Home screen</b>. In Chrome and Edge on a PC, there is also an install icon in the address bar.</p>');
 }
 async function backup() {
@@ -603,6 +624,71 @@ async function backup() {
   toast('Backup saved to your downloads');
 }
 
+/* ---------- account and sync ---------- */
+let syncState = { at: 0, problem: '' }, syncTimer;
+const PROBLEMS = { offline: 'Saved here. Will sync when you’re online', login: 'Log in again to keep syncing', denied: 'This account no longer has access. Saved on this device only', other: 'Sync had a problem. Will try again' };
+function account() {
+  const u = cloud.user();
+  const sub = !u ? 'See your food log on your phone and PC' : u.expired ? PROBLEMS.login : syncState.problem ? PROBLEMS[syncState.problem] : syncState.at ? 'Synced. Tap to sync now' : 'Syncing…';
+  return `<button type="button" class="row" id="m-account">${orb(u ? 'check' : 'user', 'green')}<span class="t"><b>${esc(u ? u.email : 'Log in with Google')}</b><small id="sync-note" style="white-space:normal">${sub}</small></span></button>`;
+}
+/** Stores what came from another device, without disturbing anything being typed. */
+function takeSynced(next) {
+  state = next; refreshFoods();
+  if (!store.save(state)) toast('Could not save. Browser storage is full or turned off.');
+  const onboarding = !$('#onboard').hidden;
+  if (onboarding !== !state.profile) { if (sheet.open) closeSheet(); if (!signingIn) route(); return; }
+  if (onboarding || sheet.open || document.activeElement?.closest?.('#foods')) return;
+  const y = scrollY; render(); scrollTo(0, y);
+}
+async function syncNow(tell = false) {
+  clearTimeout(syncTimer);
+  if (!cloud.user() || cloud.user().expired) return;
+  try { await cloud.sync(() => state, takeSynced); syncState = { at: Date.now(), problem: '' }; if (tell) toast('Everything is up to date'); } catch (e) {
+    syncState.problem = PROBLEMS[e.code] ? e.code : 'other';
+    if (tell) toast(PROBLEMS[syncState.problem]);
+  }
+  const row = $('#m-account');
+  if (row && !$('#me').hidden) { row.outerHTML = account(); $('#m-account').onclick = () => { if (cloud.user() && !cloud.user().expired) syncNow(true); else cloud.signIn(); }; }
+}
+function syncSoon() { if (cloud.user()) { clearTimeout(syncTimer); syncTimer = setTimeout(syncNow, 1200); } }
+function resetScreen(next) { state = next; refreshFoods(); selected = todayKey(); shown = { kcal: 0, p: 0, c: 0, f: 0, b: 0 }; meal.value = ''; picks = {}; }
+async function logOut() {
+  toast('Saving your log to your account…');
+  await syncNow();
+  hideToast();
+  const unsaved = cloud.pending(state);
+  openSheet('Log out?', `<p class="muted">${unsaved ? '<b>Some recent changes have not reached your account yet.</b> If you log out now they will be lost. Connect to the internet and try again, or save a backup first.' : 'Your food log is safe in your account. It will be removed from this device until you log in again.'}</p><div class="btn-row"><button type="button" class="btn soft" data-no>Cancel</button><button type="button" class="btn ${unsaved ? 'danger' : ''}" data-yes>Log out${unsaved ? ' anyway' : ''}</button></div>`);
+  $('[data-no]', sheet).onclick = closeSheet;
+  $('[data-yes]', sheet).onclick = () => { cloud.signOut(); syncState = { at: 0, problem: '' }; resetScreen(store.erase()); closeSheet(); showLogin(); };
+}
+const GOOGLE = '<svg viewBox="0 0 48 48" aria-hidden="true" style="stroke:none"><path fill="#EA4335" d="M24 9.500c3.540 0 6.710 1.220 9.210 3.600l6.850-6.850C35.900 2.380 30.470 0 24 0 14.620 0 6.510 5.380 2.560 13.220l7.980 6.190C12.430 13.720 17.740 9.500 24 9.500z"/><path fill="#4285F4" d="M46.980 24.550c0-1.570-.15-3.090-.38-4.550H24v9.020h12.940c-.58 2.960-2.260 5.480-4.780 7.180l7.730 6c4.510-4.180 7.090-10.360 7.090-17.650z"/><path fill="#FBBC05" d="M10.530 28.590c-.48-1.450-.76-2.990-.76-4.590s.27-3.140.76-4.590l-7.980-6.190C.92 16.460 0 20.120 0 24c0 3.880.92 7.540 2.560 10.780l7.970-6.190z"/><path fill="#34A853" d="M24 48c6.480 0 11.930-2.130 15.890-5.810l-7.730-6c-2.150 1.450-4.920 2.300-8.160 2.300-6.260 0-11.570-4.220-13.470-9.910l-7.980 6.190C6.510 42.620 14.620 48 24 48z"/></svg>';
+function showLogin(problem = '') {
+  const el = $('#onboard'), kept = !!state.profile;
+  $('#app').hidden = true; el.hidden = false; setTheme('#eef6ef');
+  el.innerHTML = `<div class="ob-body login"><img src="icons/icon-192.png" width="96" height="96" alt=""><h1>NutriLog</h1><p class="sub">Log in once and your food log stays the same on your phone and PC</p>${problem ? `<p class="err" role="alert">${esc(problem)}</p>` : ''}</div>
+    <div class="ob-foot"><button type="button" class="btn google" id="login">${GOOGLE}Continue with Google</button>${kept ? '<button type="button" class="btn plain" id="later">Not now</button>' : ''}<p class="note">${kept ? 'The food you have already logged on this device will be added to your account.' : 'Your profile and food log are stored in your account. Only you can see them in the app.'}</p></div>`;
+  $('#login').onclick = () => { $('#login').disabled = true; cloud.signIn(); };
+  if (kept) $('#later').onclick = showApp;
+}
+addEventListener('pageshow', e => { if (e.persisted && $('#login')) $('#login').disabled = false; }); // came back with the browser's Back button
+function route() {
+  if (!cloud.enabled || cloud.user()) { if (!state.profile) startOnboarding(); else if ($('#app').hidden) showApp(); else render(); } else showLogin();
+}
+let signingIn = false;
+async function firstSync() {
+  signingIn = true;
+  const el = $('#onboard');
+  $('#app').hidden = true; el.hidden = false;
+  el.innerHTML = '<div class="ob-body login"><div class="spin" role="status"></div><h1>Getting your food log</h1></div>';
+  try { await cloud.sync(() => state, takeSynced); syncState = { at: Date.now(), problem: '' }; route(); } catch (e) {
+    if (e.code === 'denied') { const { email } = cloud.user(); cloud.signOut(); showLogin(`${email} hasn’t been given access yet. Ask the app’s owner to add it.`); } else {
+      el.innerHTML = '<div class="ob-body login"><h1>Couldn’t load your food log</h1><p class="sub">Check your internet connection and try again.</p></div><div class="ob-foot"><button type="button" class="btn" id="retry">Try again</button></div>';
+      $('#retry').onclick = firstSync;
+    }
+  } finally { signingIn = false; }
+}
+
 /* ---------- start ---------- */
 function checkDate() { // a new day starts while the app stays open
   const now = todayKey();
@@ -612,12 +698,19 @@ function checkDate() { // a new day starts while the app stays open
   if (!sheet.open) render();
 }
 setInterval(checkDate, 30000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) checkDate(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkDate(); syncNow(); });
+addEventListener('online', () => syncNow());
+setInterval(() => { if (!document.hidden) syncNow(); }, 45000);
 store.onOtherTab(() => {
   state = store.load(); refreshFoods();
   if (sheet.open) closeSheet();
-  if (!state.profile) startOnboarding(); else if ($('#app').hidden) showApp(); else render();
+  route();
 });
 
-if (state.profile) showApp(); else startOnboarding();
+try {
+  if (await cloud.finishSignIn()) await firstSync();
+  // No profile yet could mean this device has not heard from the account, so ask it first.
+  else if (cloud.user() && !state.profile) await firstSync();
+  else { route(); syncNow(); }
+} catch (e) { if (cloud.user()) { route(); toast(e.message); } else showLogin(e.code === 'offline' ? 'Could not reach Google. Check your internet connection and try again.' : e.message); }
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
