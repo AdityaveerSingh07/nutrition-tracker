@@ -146,6 +146,18 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 .chip[aria-pressed=true], .chip.on { background: var(--green-deep); color: #fff; }
 .hint { margin: 12px 4px 0; font-size: 14px; color: var(--ink-2); }
 
+/* Label scanning */
+.scan-btn { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 48px; margin-top: 8px; border-radius: 18px; background: var(--green-soft); color: var(--green-ink); font-weight: 700; } .scan-btn svg { width: 20px; height: 20px; }
+.scan { position: relative; overflow: hidden; border-radius: 20px; background: var(--fill); } .scan img { display: block; width: 100%; height: 280px; object-fit: contain; } .scan.small img { height: 180px; }
+.scan > i { position: absolute; inset: 0 0 auto; height: 64px; background: linear-gradient(transparent, rgba(34, 176, 75, .28)); border-bottom: 2px solid var(--green); animation: sweep 1.8s ease-in-out infinite alternate; } @keyframes sweep { from { top: -64px; } to { top: calc(100% - 64px); } }
+.scan-bar { margin-top: 16px; } .scan-bar i { background: var(--green); }
+.scan + form { margin-top: 16px; }
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin: 12px 0; border-radius: 18px; background: var(--fill); } .seg button { min-height: 44px; border-radius: 14px; font-weight: 650; font-size: 14px; color: var(--ink-2); } .seg [aria-checked=true] { background: #fff; color: var(--ink); box-shadow: var(--shadow); }
+.input.ask { border-color: #e0a030; background: var(--warn-soft); }
+.kcal-big { text-align: center; font-size: 32px; font-weight: 700; letter-spacing: -.03em; line-height: 1.2; margin-top: 16px; } .kcal-big small { font-size: 16px; font-weight: 500; letter-spacing: 0; color: var(--ink-2); }
+.name { display: block; margin-top: 16px; font-size: 14px; font-weight: 600; } .name .input { margin-top: 4px; font-size: 16px; font-weight: 400; }
+.from { display: flex; align-items: center; gap: 12px; margin-top: 12px; font-size: 14px; color: var(--ink-2); } .from p { flex: 1; } .from b { color: var(--ink); }
+
 .hit { padding: 16px; margin-top: 12px; border-radius: 20px; background: linear-gradient(#f3faf4, #ebf6ed); animation: pop .35s var(--spring); }
 @keyframes pop { from { opacity: 0; transform: scale(.97); } }
 .hit-top { display: flex; gap: 12px; align-items: flex-start; } .hit-top > div { flex: 1; min-width: 0; }
@@ -194,7 +206,7 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 
 /* Foods */
 .search { position: relative; margin-bottom: 12px; } .search .input { background: #fff; padding-left: 48px; box-shadow: var(--shadow); } .search > svg { position: absolute; left: 16px; top: 18px; width: 20px; height: 20px; color: var(--ink-3); }
-.foods-actions { display: flex; gap: 8px; margin-bottom: 8px; } .foods-actions .chip { flex: 1; background: #fff; display: flex; gap: 8px; align-items: center; justify-content: center; } .foods-actions svg { width: 18px; height: 18px; }
+.foods-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; } .foods-actions .chip { flex: 1; background: #fff; display: flex; gap: 8px; align-items: center; justify-content: center; } .foods-actions svg { width: 18px; height: 18px; }
 .spin { width: 28px; height: 28px; margin: 32px auto; border-radius: 50%; border: 3px solid var(--green-soft); border-top-color: var(--green); animation: spin .8s linear infinite; } @keyframes spin { to { transform: rotate(1turn); } }
 
 /* Stats */

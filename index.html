@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>NutriLog – Protein, Carbs, Fat & Fibre Tracker</title>
 <meta name="description" content="Type what you ate, like 20g soyabean or 50g paneer, and track protein, carbs, fat and fibre every day.">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://search.openfoodfacts.org https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://search.openfoodfacts.org https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'">
 <meta name="theme-color" content="#eef6ef">
 <meta name="color-scheme" content="light">
 <meta name="mobile-web-app-capable" content="yes">
@@ -35,6 +35,7 @@
             <textarea id="meal" rows="1" placeholder="20g soyabean, 50g paneer" enterkeyhint="done" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="meal-hint"></textarea>
             <button type="button" id="meal-clear" class="clear" aria-label="Clear" hidden></button>
           </div>
+          <button type="button" id="scan-label" class="scan-btn"></button>
           <div id="quick" class="quick"></div>
           <div id="preview" aria-live="polite"></div>
           <p id="meal-hint" class="hint">Grams, ml, pieces, katori, cup, spoon and scoop all work.</p>

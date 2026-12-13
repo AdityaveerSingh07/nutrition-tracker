@@ -1,4 +1,5 @@
 import { FOODS, CAT_EMOJI } from './foods.js';
+import { addsUp } from './label.js';
 import { parseMeal, searchFoods, scale, fmt, MAX_GRAMS } from './parser.js';
 import { targets, ACTIVITY, GOAL, GENDER, bmi } from './nutrition.js';
 import * as store from './store.js';
@@ -18,6 +19,7 @@ const todayKey = () => keyOf(new Date());
 const dayName = key => key === todayKey() ? 'Today' : key === shift(todayKey(), -1) ? 'Yesterday' : dateOf(key).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
 
 const ICONS = {
+  scan: '<path d="M4 8V6.500A2.500 2.500 0 0 1 6.500 4H8M16 4h1.500A2.500 2.500 0 0 1 20 6.500V8M20 16v1.500a2.500 2.500 0 0 1-2.500 2.500H16M8 20H6.500A2.500 2.500 0 0 1 4 17.500V16M8 9h8M8 12h8M8 15h5"/>',
   home: '<path d="M3 10.5 12 3l9 7.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 14v3"/>',
   book: '<path d="M12 6.5C10 5 7 4.500 3.500 4.500v13.500c3.500 0 6.500.5 8.500 2 2-1.500 5-2 8.500-2V4.500C17 4.500 14 5 12 6.500zM12 6.500V20"/>',
   wand: '<path d="m4 20 10.500-10.500M12.500 7.500l4 4M17 3v4M15 5h4M20 12v3M18.500 13.500h3M8 3v3M6.500 4.500h3"/>',
@@ -367,6 +369,8 @@ meal.oninput = mealChanged;
 meal.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submitMeal(); } };
 $('#composer').onsubmit = e => { e.preventDefault(); submitMeal(); };
 $('#meal-clear').innerHTML = icon('x');
+$('#scan-label').innerHTML = `${icon('scan')}Scan a nutrition label`;
+$('#scan-label').onclick = () => pickLabel();
 $('#meal-clear').onclick = () => { meal.value = ''; picks = {}; mealChanged(); meal.focus(); };
 
 function renderLog() {
@@ -447,7 +451,7 @@ function customSheet(food, query = '') {
         : n.kcal > 900 ? 'Calories can’t be more than 900 per 100 g.' : piece > MAX_GRAMS ? 'That piece weight looks too high.' : n.p + n.c + n.f + n.b + (n.kcal || 0) === 0 ? 'Enter at least one value.' : '';
     if (bad) { const p = $('.err', sheet); p.textContent = bad; p.hidden = false; return; }
     n.kcal ??= Math.round(n.p * 4 + Math.max(0, n.c - n.b) * 4 + n.b * 2 + n.f * 9);
-    saveCustom({ id: food?.id || 'my-' + store.uid(), name, cat: 'custom', custom: true, aliases: [], n, units: piece ? { piece } : {} }, query);
+    saveCustom({ id: food?.id || 'my-' + store.uid(), name, cat: 'custom', custom: true, aliases: [], n, units: { ...(piece ? { piece } : {}), ...(food?.units?.serving ? { serving: food.units.serving } : {}) } }, query);
     closeSheet(); render(); toast(`${name} saved`);
   };
   if (food) $('#del', sheet).onclick = () => { state.custom = state.custom.filter(f => f.id !== food.id); state.customGone[food.id] = store.stamp(food.m); refreshFoods(); persist(); closeSheet(); render(); toast(`Deleted ${food.name}`, 'Undo', () => { saveCustom(food); render(); }); };
@@ -490,12 +494,109 @@ function onlineSheet(query = '') {
   run();
 }
 
+/* ---------- nutrition label photos ---------- */
+const photo = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', hidden: true, id: 'label-photo' });
+document.body.append(photo);
+let photoUrl = '', scanning = 0;
+const pickLabel = () => { photo.value = ''; photo.click(); };
+photo.onchange = () => { if (photo.files[0]) scanSheet(photo.files[0]); };
+
+async function scanSheet(file) {
+  const mine = ++scanning;
+  URL.revokeObjectURL(photoUrl);
+  photoUrl = URL.createObjectURL(file);
+  openSheet('Reading the label', `<div class="scan"><img alt="Your label photo"><i></i></div><div class="thin scan-bar"><i style="width:2%"></i></div><p class="note" role="status">The photo is read on this device and isn’t uploaded. The first scan takes longer because the reader has to download (about 6 MB).</p>`);
+  const img = $('.scan img', sheet), here = () => mine === scanning && sheet.open && img.isConnected;
+  img.src = photoUrl;
+  const fail = (title, text) => {
+    if (!here()) return;
+    openSheet(title, `<p class="muted">${text}</p><div class="btn-row"><button type="button" class="btn soft" id="by-hand">Type the values</button><button type="button" class="btn" id="again">${icon('scan')}Try another photo</button></div>`);
+    $('#again', sheet).onclick = pickLabel;
+    $('#by-hand', sheet).onclick = () => checkLabel({ n: { kcal: null, p: null, c: null, f: null, b: null }, per: 100, serving: null, unit: 'g', typed: true });
+  };
+  try { await img.decode(); } catch { return fail('Can’t open this photo', 'Choose a JPG or PNG photo of the label.'); }
+  try {
+    const { scan } = await import('./scan.js');
+    const r = await scan(img, p => { if (here()) $('.scan-bar i', sheet).style.width = Math.round(p * 100) + '%'; });
+    if (!here()) return;
+    if (Object.values(r.n).filter(v => v !== null).length < 2) return fail('Couldn’t read the label', 'Take the photo straight on, in good light, with the nutrition table filling the picture.');
+    if (r.sure) labelAmount(r); else checkLabel(r);
+  } catch { fail('Couldn’t read the label', navigator.onLine ? 'The label reader didn’t start. Try again in a moment.' : 'The first scan needs the internet to download the reader. After that it works offline.'); }
+}
+
+/** Shows what was read so it can be corrected. Comes first whenever the reading is doubtful. */
+function checkLabel(r) {
+  let per = r.per || 100;
+  const missing = ['kcal', 'p', 'c', 'f', 'b'].some(k => r.n[k] === null);
+  const field = ([k, label]) => `<label>${label} (${unitOf(k)})<input class="input num ${!r.typed && (r.n[k] === null || r.doubt?.includes(k)) ? 'ask' : ''}" name="${k}" inputmode="decimal" autocomplete="off" placeholder="${k === 'b' ? '0' : 'Not found'}" value="${r.n[k] === null ? '' : fmt(r.n[k])}"></label>`;
+  openSheet('Check the label', `${r.typed ? '' : `<div class="scan small"><img src="${photoUrl}" alt="Your label photo"></div>`}<form><p class="muted" style="font-size:14px">${r.typed ? 'Copy the values from the pack.' : r.sure ? 'Change anything that doesn’t match the pack.' : missing ? 'Some values couldn’t be read. Fill in the highlighted ones from the pack.' : 'Please compare the highlighted values with the pack. They may have been misread.'}</p>
+    <div class="seg" role="radiogroup" aria-label="Values are for"><button type="button" role="radio" data-per="100">Per 100 ${r.unit}</button><button type="button" role="radio" data-per="serving">Per serving</button></div>
+    <div class="grid2"><label class="wide" id="serv">One serving (${r.unit})<input class="input num" name="serving" inputmode="decimal" autocomplete="off" placeholder="e.g. 30" value="${r.serving ? fmt(r.serving) : ''}"></label>${ALL.map(field).join('')}</div>
+    <p class="err" role="alert" hidden></p><div class="btn-row"><button class="btn">Next</button></div></form>`);
+  const form = $('form', sheet), err = $('.err', sheet);
+  let warned = '';
+  const setPer = () => { $$('[data-per]', sheet).forEach(b => b.setAttribute('aria-checked', String(b.dataset.per === String(per)))); };
+  $$('[data-per]', sheet).forEach(b => { b.onclick = () => { per = b.dataset.per === '100' ? 100 : 'serving'; setPer(); }; });
+  setPer();
+  form.oninput = () => { err.hidden = true; };
+  form.onsubmit = e => {
+    e.preventDefault();
+    const get = k => { const s = form.elements[k].value.trim().replace(',', '.'); return s === '' ? null : Number(s); };
+    const n = Object.fromEntries(ALL.map(([k]) => [k, get(k)])), serving = get('serving'), size = per === 100 ? 100 : serving;
+    const say = text => { err.textContent = text; err.hidden = false; err.scrollIntoView({ block: 'nearest' }); };
+    if ([...Object.values(n), serving].some(x => x !== null && !(x >= 0))) return say('Use numbers only, like 12.5.');
+    if (per === 'serving' && !(serving > 0 && serving <= MAX_GRAMS)) return say(`Enter the weight of one serving in ${r.unit}.`);
+    const lost = ['p', 'c', 'f'].filter(k => n[k] === null).map(k => ({ p: 'protein', c: 'carbs', f: 'fat' })[k]);
+    if (lost.length) return say(`Enter the ${lost.join(', ')}. Type 0 if the pack says none.`);
+    n.b ??= 0;
+    n.kcal ??= Math.round(n.p * 4 + n.c * 4 + n.f * 9);
+    if (n.p + n.c + n.f > size * 1.05) return say(`Protein, carbs and fat add up to more than ${fmt(size)} ${r.unit}. Check the numbers, and whether they are per 100 ${r.unit} or per serving.`);
+    if (n.kcal > size * 9.2) return say('The calories look too high. Use kcal, not kJ.');
+    // Some foods are genuine exceptions (sweeteners, alcohol), so this warns once and then lets it through.
+    const now = JSON.stringify([n, per, serving]);
+    if (!addsUp(n) && warned !== now) { warned = now; return say('The calories don’t match the protein, carbs and fat. Check the numbers, or tap Next again if they match the pack.'); }
+    labelAmount({ ...r, n, per, serving: serving || null, doubt: [], sure: true });
+  };
+}
+
+/** Asks how much will be eaten, then shows the result. */
+function labelAmount(r) {
+  const key = selected, size = r.per === 100 ? 100 : r.serving, per100 = scale(r.n, 1e4 / size), u = r.unit;
+  let grams = 0, label = '';
+  openSheet('How much will you have?', `<form><label class="amount"><input id="g" inputmode="decimal" autocomplete="off" aria-label="Amount in ${u === 'ml' ? 'millilitres' : 'grams'}" placeholder="0"><span>${u}</span></label>
+    <div class="wrap">${r.serving ? [1, 2].map(x => `<button type="button" class="chip" data-g="${r.serving * x}" data-l="${x} serving${x > 1 ? 's' : ''}">${x} serving${x > 1 ? 's' : ''} · ${fmt(r.serving * x)} ${u}</button>`).join('') : `<button type="button" class="chip" data-g="50">50 ${u}</button>`}<button type="button" class="chip" data-g="100">100 ${u}</button></div>
+    <div id="live" aria-live="polite"></div>
+    <label class="name">Food name (optional)<input class="input" name="name" maxlength="60" autocomplete="off" placeholder="Name it to find it again later"></label>
+    <div class="from"><p class="num"><b>On the label, per ${fmt(size)} ${u}</b><br>${r0(r.n.kcal)} kcal · Protein ${r1(r.n.p)} · Carbs ${r1(r.n.c)} · Fat ${r1(r.n.f)} · Fibre ${r1(r.n.b)} g</p><button type="button" class="link" id="fix">Change</button></div>
+    <div class="btn-row"><button class="btn" id="ok">Add to ${key === todayKey() ? 'today' : esc(dayName(key))}</button></div></form>`);
+  const input = $('#g', sheet), form = $('form', sheet);
+  const live = () => {
+    const ok = grams > 0 && grams <= MAX_GRAMS, n = scale(per100, ok ? grams : 0);
+    $('#ok', sheet).disabled = !ok;
+    $('#live', sheet).innerHTML = ok ? `<p class="kcal-big num">${r0(n.kcal)} <small>kcal</small></p>${quad(n)}` : `<p class="hint" style="text-align:center">${grams ? `Enter an amount up to ${MAX_GRAMS} ${u}` : 'Enter the amount, or tap one above'}</p>`;
+  };
+  input.oninput = () => { grams = parseFloat(input.value.replace(',', '.')) || 0; label = ''; live(); };
+  input.onfocus = () => input.select();
+  $$('[data-g]', sheet).forEach(b => { b.onclick = () => { grams = +b.dataset.g; label = b.dataset.l || ''; input.value = fmt(grams); live(); }; });
+  $('#fix', sheet).onclick = () => checkLabel(r);
+  form.onsubmit = e => {
+    e.preventDefault();
+    if (!(grams > 0 && grams <= MAX_GRAMS)) return;
+    const name = form.elements.name.value.trim();
+    const food = { id: 'my-' + store.uid(), name: name || 'Scanned food', cat: 'custom', custom: true, aliases: [], n: per100, units: r.serving ? { serving: r.serving } : {} };
+    if (name) saveCustom(food);
+    closeSheet();
+    commit([makeEntry(food, grams, label || (u === 'ml' ? `${fmt(grams)} ml` : ''))]);
+  };
+  live();
+}
+
 /* ---------- foods ---------- */
 let foodQuery = '';
 function renderFoods() {
   const el = $('#foods');
   el.innerHTML = `<h1>Foods</h1><div class="search">${icon('search')}<input class="input" type="search" id="fq" placeholder="Search ${allFoods.length} foods" aria-label="Search foods" autocomplete="off" enterkeyhint="search" value="${esc(foodQuery)}"></div>
-    <div class="foods-actions"><button type="button" class="chip" id="f-new">${icon('plus')}New food</button><button type="button" class="chip" id="f-online">${icon('globe')}Packaged foods</button></div><div id="flist"></div>`;
+    <div class="foods-actions"><button type="button" class="chip" id="f-new">${icon('plus')}New food</button><button type="button" class="chip" id="f-online">${icon('globe')}Packaged foods</button><button type="button" class="chip" id="f-scan">${icon('scan')}Scan label</button></div><div id="flist"></div>`;
   const row = f => `<button type="button" class="row" data-id="${esc(f.id)}"><span class="emoji">${emojiOf(f)}</span><span class="t"><b>${esc(f.name)}</b><small class="num">C ${r1(f.n.c)} · F ${r1(f.n.f)} · Fibre ${r1(f.n.b)} g</small></span><span class="end num">${r1(f.n.p)} g protein<small>${r0(f.n.kcal)} kcal</small></span></button>`;
   const draw = () => {
     const block = (title, list, extra = '') => list.length ? `<div class="section-head"><h2>${title}</h2>${extra}</div><div class="card list">${list.map(row).join('')}</div>` : '';
@@ -512,6 +613,7 @@ function renderFoods() {
   };
   $('#fq').oninput = e => { foodQuery = e.target.value; draw(); };
   $('#f-new').onclick = () => customSheet(null, foodQuery.trim());
+  $('#f-scan').onclick = () => pickLabel();
   $('#f-online').onclick = () => onlineSheet(foodQuery.trim());
   draw();
 }

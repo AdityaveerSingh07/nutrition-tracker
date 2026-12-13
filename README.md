@@ -4,6 +4,8 @@ Type what you ate, such as `20g soyabean, 50g paneer`, and see the protein, carb
 
 It is a plain static web app with no build step and no server of its own. It installs on iPhone, Android and PC, and works offline.
 
+**Scan a nutrition label** reads a photo of the table on a pack, asks how much you will have and works out the rest. The photo is read on the device by [Tesseract.js](https://github.com/naptha/tesseract.js) and is never uploaded.
+
 ## Use it on a phone
 
 - **iPhone:** open the site in Safari, tap Share, then **Add to Home Screen**.

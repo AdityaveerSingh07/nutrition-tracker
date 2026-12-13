@@ -5,9 +5,10 @@ const HOUSE = {
   cup: 'cup', cups: 'cup', katori: 'katori', katoris: 'katori', bowl: 'bowl', bowls: 'bowl', glass: 'glass', glasses: 'glass', plate: 'plate', plates: 'plate',
   tbsp: 'tbsp', tbsps: 'tbsp', tablespoon: 'tbsp', tablespoons: 'tbsp', tsp: 'tsp', tsps: 'tsp', teaspoon: 'tsp', teaspoons: 'tsp', spoon: 'tbsp', spoons: 'tbsp', chamach: 'tbsp',
   piece: 'piece', pieces: 'piece', pc: 'piece', pcs: 'piece', slice: 'slice', slices: 'slice', scoop: 'scoop', scoops: 'scoop', handful: 'handful', handfuls: 'handful',
+  serving: 'serving', servings: 'serving', serve: 'serving', serves: 'serving',
   packet: 'packet', packets: 'packet', pack: 'packet', can: 'can', cans: 'can', bottle: 'bottle', bottles: 'bottle', bar: 'bar', bars: 'bar', cube: 'cube', cubes: 'cube', peg: 'peg', pegs: 'peg', shot: 'shot', shots: 'shot',
 };
-const GENERIC = { cup: 200, katori: 150, bowl: 250, glass: 250, plate: 300, tbsp: 15, tsp: 5, piece: 50, slice: 30, scoop: 30, handful: 30, packet: 50, can: 330, bottle: 500, bar: 40, cube: 20, peg: 30, shot: 30 };
+const GENERIC = { cup: 200, katori: 150, bowl: 250, glass: 250, plate: 300, tbsp: 15, tsp: 5, piece: 50, slice: 30, scoop: 30, handful: 30, packet: 50, can: 330, bottle: 500, bar: 40, cube: 20, peg: 30, shot: 30, serving: 100 };
 const WORDS = { one: 1, ek: 1, two: 2, do: 2, three: 3, teen: 3, four: 4, char: 4, five: 5, paanch: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, half: .5, aadha: .5, adha: .5, quarter: .25 };
 const FRACTIONS = { '½': .5, '¼': .25, '¾': .75, '⅓': 1 / 3, '⅔': 2 / 3 };
 export const MAX_GRAMS = 5000;
@@ -72,7 +73,7 @@ function readSegment(seg) {
   return { amount, unit, query };
 }
 
-function distance(a, b, max) {
+export function distance(a, b, max) {
   if (Math.abs(a.length - b.length) > max) return max + 1;
   let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
   for (let i = 1; i <= a.length; i++) {

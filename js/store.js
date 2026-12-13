@@ -34,7 +34,7 @@ const cleanDay = d => ({
   entries: (Array.isArray(d?.entries) ? d.entries : []).filter(e => e && typeof e === 'object').map(cleanEntry),
   gone: times(d?.gone), targets: d?.targets ? { ...nutrients(d.targets), m: time(d.targets.m) } : null,
 });
-const cleanFood = f => ({ id: str(f.id, 80), name: str(f.name, 80), cat: 'custom', custom: true, aliases: [], n: nutrients(f.n), units: n0(f.units?.piece) ? { piece: n0(f.units.piece, 5000) } : {}, m: time(f.m) });
+const cleanFood = f => ({ id: str(f.id, 80), name: str(f.name, 80), cat: 'custom', custom: true, aliases: [], n: nutrients(f.n), units: Object.fromEntries(['piece', 'serving'].filter(u => n0(f.units?.[u])).map(u => [u, n0(f.units[u], 5000)])), m: time(f.m) });
 const isDay = key => /^\d{4}-\d\d-\d\d$/.test(key);
 
 /** Accepts anything (an old save, an imported file, a cloud copy) and returns a valid state. */
