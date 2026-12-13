@@ -1,0 +1,16 @@
+{
+  "name": "NutriLog – Protein, Carbs, Fat & Fibre",
+  "short_name": "NutriLog",
+  "description": "Type what you ate and track protein, carbs, fat and fibre every day.",
+  "start_url": "./",
+  "scope": "./",
+  "id": "./",
+  "display": "standalone",
+  "background_color": "#eef6ef",
+  "theme_color": "#14803a",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
