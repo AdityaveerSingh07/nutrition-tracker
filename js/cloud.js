@@ -88,10 +88,10 @@ const changed = state => Object.entries(toDocs(state)).map(([id, d]) => ({ id, t
 export const pending = state => !!account && changed(state).length > 0;
 
 const root = () => `projects/${CLOUD.projectId}/databases/(default)/documents`;
-async function firestore(path, body) {
+async function firestore(path, body, method = 'POST') {
   const t = await idToken();
   try {
-    return await call(`https://firestore.googleapis.com/v1/${root()}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${t}` }, body: JSON.stringify(body) });
+    return await call(`https://firestore.googleapis.com/v1/${root()}${path}`, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${t}` }, ...(body ? { body: JSON.stringify(body) } : {}) });
   } catch (e) {
     if (e.status === 'PERMISSION_DENIED') throw new CloudError('denied');
     if (e.status === 'UNAUTHENTICATED') { token = null; throw new CloudError('offline'); }
@@ -156,3 +156,21 @@ export function sync(get, set) {
     if (account) throw new CloudError('offline');
   }).finally(() => { running = null; });
 }
+
+/* ---------- steps sent by the phone ---------- */
+// The phone cannot log in, so each person has a long random key. Whoever has it can add a step count and nothing else.
+export const stepLink = key => `https://firestore.googleapis.com/v1/${root()}/stepkeys/${key}/in?documentId=`;
+export async function connectSteps() {
+  const key = [...crypto.getRandomValues(new Uint8Array(20))].map(b => b.toString(16).padStart(2, '0')).join('');
+  await firestore(`/stepkeys?documentId=${key}`, { fields: { uid: { stringValue: account.uid } } });
+  return key;
+}
+/** Counts waiting to be collected: [{ doc, at, n }]. */
+export async function readSteps(key) {
+  const { documents = [] } = await firestore(`/stepkeys/${key}/in?pageSize=300`, null, 'GET') || {};
+  return documents.map(d => ({ doc: d.name, at: Date.parse(d.createTime), n: parseFloat(decodeURIComponent(d.name.split('/').pop()).replace(/[,\s]/g, '')) || 0 }));
+}
+const remove = docs => docs.length && firestore(':commit', { writes: docs.map(d => ({ delete: d })) });
+export const clearSteps = rows => remove(rows.map(r => r.doc));
+/** Makes the link stop working. */
+export const disconnectSteps = async key => remove([...(await readSteps(key)).map(r => r.doc), `${root()}/stepkeys/${key}`]);

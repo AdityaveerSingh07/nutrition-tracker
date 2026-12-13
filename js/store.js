@@ -26,13 +26,16 @@ function cleanProfile(p) {
     name: str(p.name, 30), gender: oneOf(p.gender, ['male', 'female', 'other'], 'other'),
     age: Math.round(clamp(p.age, 13, 100, 25)), ft: Math.round(clamp(p.ft, 3, 7, 5)), inch: Math.round(clamp(p.inch, 0, 11, 6)), kg: clamp(p.kg, 25, 250, 65),
     activity: oneOf(p.activity, ['sedentary', 'light', 'moderate', 'high'], 'light'), goal: oneOf(p.goal, ['lose', 'maintain', 'gain'], 'maintain'),
-    m: time(p.m),
+    m: time(p.m), ...(p.stepGoal ? { stepGoal: Math.round(clamp(p.stepGoal, 1000, 50000, 8000)) } : {}),
   };
 }
+// src: 'health' (sent by the phone), 'live' (counted while the app was open) or 'typed'
+const cleanSteps = s => ({ n: Math.round(n0(s.n, 2e5)), src: oneOf(s.src, ['health', 'live', 'typed'], 'typed'), m: time(s.m) });
 const cleanEntry = e => ({ id: str(e.id, 40) || uid(), t: time(e.t), m: time(e.m ?? e.t), foodId: str(e.foodId, 80), name: str(e.name, 80), cat: str(e.cat, 12), grams: n0(e.grams), label: str(e.label, 30), n: nutrients(e.n) });
 const cleanDay = d => ({
   entries: (Array.isArray(d?.entries) ? d.entries : []).filter(e => e && typeof e === 'object').map(cleanEntry),
   gone: times(d?.gone), targets: d?.targets ? { ...nutrients(d.targets), m: time(d.targets.m) } : null,
+  ...(d?.steps && typeof d.steps === 'object' ? { steps: cleanSteps(d.steps) } : {}),
 });
 const cleanFood = f => ({ id: str(f.id, 80), name: str(f.name, 80), cat: 'custom', custom: true, aliases: [], n: nutrients(f.n), units: Object.fromEntries(['piece', 'serving'].filter(u => n0(f.units?.[u])).map(u => [u, n0(f.units[u], 5000)])), m: time(f.m) });
 const isDay = key => /^\d{4}-\d\d-\d\d$/.test(key);
@@ -49,6 +52,7 @@ export function clean(raw) {
     const id = typeof c === 'string' ? c : c?.id;
     if (typeof id === 'string') s.choices[str(q, 80)] = { id: str(id, 80), m: time(c?.m) };
   }
+  if (raw.stepKey && typeof raw.stepKey === 'object') s.stepKey = { id: /^[a-z0-9]{32,64}$/.test(raw.stepKey.id) ? raw.stepKey.id : '', m: time(raw.stepKey.m) };
   s.wiped = time(raw.wiped);
   return s;
 }
@@ -97,15 +101,19 @@ export function merge(a, b) {
   out.customGone = mergeMaps(a.customGone, b.customGone, Math.max);
   out.custom = mergeItems(a.custom, b.custom, out.customGone, w || -1).sort((x, y) => y.m - x.m || (x.id < y.id ? -1 : 1));
   out.choices = Object.fromEntries(Object.entries(mergeMaps(a.choices, b.choices, newer)).filter(([, c]) => alive(c, w)));
+  const stepKey = alive(newer(a.stepKey, b.stepKey), w);
+  if (stepKey) out.stepKey = stepKey;
   for (const key of new Set([...Object.keys(a.days), ...Object.keys(b.days)])) {
     const x = a.days[key] || emptyDay(), y = b.days[key] || emptyDay();
     const gone = mergeMaps(x.gone, y.gone, Math.max);
     out.days[key] = { gone, entries: mergeItems(x.entries, y.entries, gone, w || -1).sort((p, q) => p.t - q.t || (p.id < q.id ? -1 : 1)), targets: alive(newer(x.targets, y.targets), w) };
+    const steps = alive(newer(x.steps, y.steps), w);
+    if (steps) out.days[key].steps = steps;
   }
   return out;
 }
 /** Erases everything in a way other devices will follow. */
-export const wipe = state => merge({ ...state, wiped: Math.max(stamp(), ...Object.values(state.days).flatMap(d => d.entries.map(e => e.m))) }, empty());
+export const wipe = state => merge({ ...state, wiped: Math.max(stamp(), ...Object.values(state.days).flatMap(d => [...d.entries.map(e => e.m), d.steps?.m || 0]), state.stepKey?.m || 0) }, empty());
 
 /** Adds a backup to what is already here: nothing already logged is removed or changed. */
 export function restore(current, raw) {
@@ -116,6 +124,7 @@ export function restore(current, raw) {
     const ids = new Set(mine.entries.map(e => e.id));
     for (const e of d.entries) if (!ids.has(e.id)) { mine.entries.push({ ...e, m: stamp(Math.max(e.m, mine.gone[e.id] || 0)) }); delete mine.gone[e.id]; }
     mine.entries.sort((a, b) => a.t - b.t);
+    if (d.steps && !mine.steps) mine.steps = { ...d.steps, m: stamp() };
     mine.targets ||= d.targets && { ...d.targets, m: stamp() };
   }
   const ids = new Set(out.custom.map(f => f.id));
@@ -124,10 +133,22 @@ export function restore(current, raw) {
   return out;
 }
 
+/** Adds step counts sent by the phone: [{ key: day, n }]. They can only raise a day's count, so a late or partial one does no harm. */
+export function addSteps(state, counts) {
+  let changed = false;
+  for (const { key, n } of counts) {
+    if (!isDay(key) || !(n > (state.days[key]?.steps?.n ?? 0)) || n > 2e5) continue;
+    const day = state.days[key] ||= emptyDay();
+    day.steps = { n: Math.round(n), src: 'health', m: stamp(day.steps?.m) };
+    changed = true;
+  }
+  return changed;
+}
+
 /* ---------- cloud documents: one per day, plus "meta" for everything else ---------- */
 export function toDocs(s) {
   const docs = { ...s.days };
-  if (s.profile || s.wiped || s.custom.length || Object.keys(s.customGone).length || Object.keys(s.choices).length) docs.meta = { profile: s.profile, custom: s.custom, customGone: s.customGone, choices: s.choices, wiped: s.wiped };
+  if (s.profile || s.wiped || s.custom.length || Object.keys(s.customGone).length || Object.keys(s.choices).length || s.stepKey) docs.meta = { ...(s.stepKey ? { stepKey: s.stepKey } : {}), profile: s.profile, custom: s.custom, customGone: s.customGone, choices: s.choices, wiped: s.wiped };
   return docs;
 }
 export const fromDoc = (id, data) => clean(id === 'meta' ? data : { days: { [id]: data } });

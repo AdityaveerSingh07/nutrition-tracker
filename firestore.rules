@@ -17,5 +17,17 @@ service cloud.firestore {
         && request.resource.data.data.size() < 500000
         && request.resource.data.updated == request.time;
     }
+    // Steps: a phone automation cannot log in, so each person has a long random key. Anyone holding it can add
+    // a number (the document's name) and nothing else. Only the key's owner can read or remove the numbers.
+    match /stepkeys/{key} {
+      allow get, delete: if approved() && resource.data.uid == request.auth.uid;
+      allow create: if approved() && key.matches('[a-z0-9]{32,64}')
+        && request.resource.data.keys().hasOnly(['uid']) && request.resource.data.uid == request.auth.uid;
+      match /in/{count} {
+        allow create: if count.matches('[0-9][0-9., a-z]{0,20}') && request.resource.data.size() == 0
+          && exists(/databases/$(database)/documents/stepkeys/$(key));
+        allow read, delete: if approved() && get(/databases/$(database)/documents/stepkeys/$(key)).data.uid == request.auth.uid;
+      }
+    }
   }
 }

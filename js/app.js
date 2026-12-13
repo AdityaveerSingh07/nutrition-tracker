@@ -1,9 +1,11 @@
 import { FOODS, CAT_EMOJI } from './foods.js';
 import { addsUp } from './label.js';
-import { parseMeal, searchFoods, scale, fmt, MAX_GRAMS } from './parser.js';
+import { parseMeal, searchFoods, scale, fmt, norm, MAX_GRAMS } from './parser.js';
 import { targets, ACTIVITY, GOAL, GENDER, bmi } from './nutrition.js';
 import * as store from './store.js';
 import * as cloud from './cloud.js';
+import * as motion from './motion.js';
+import { loadProducts } from './products.js';
 
 /* ---------- helpers ---------- */
 const $ = (s, root = document) => root.querySelector(s);
@@ -20,6 +22,8 @@ const dayName = key => key === todayKey() ? 'Today' : key === shift(todayKey(), 
 
 const ICONS = {
   scan: '<path d="M4 8V6.500A2.500 2.500 0 0 1 6.500 4H8M16 4h1.500A2.500 2.500 0 0 1 20 6.500V8M20 16v1.500a2.500 2.500 0 0 1-2.500 2.500H16M8 20H6.500A2.500 2.500 0 0 1 4 17.500V16M8 9h8M8 12h8M8 15h5"/>',
+  steps: '<path d="M8.500 3.500c2 0 3 2 3 4.500 0 2-.8 3-1 4.500H6.700C6.500 10.500 5.500 9.500 5.500 7.500c0-2.300 1.200-4 3-4zM6.900 15.500h3.500c0 2-.5 3-1.800 3s-1.700-1.200-1.700-3zM16 7.500c1.800 0 3 1.700 3 4 0 2-1 3-1.200 5H14c-.2-1.500-1-2.500-1-4.500 0-2.500 1-4.500 3-4.500zM14.100 19.500h3.500c0 1.500-.4 2.300-1.700 2.300s-1.800-.9-1.800-2.300z"/>',
+  minus: '<path d="M5 12h14"/>', copy: '<rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
   home: '<path d="M3 10.5 12 3l9 7.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 14v3"/>',
   book: '<path d="M12 6.5C10 5 7 4.500 3.500 4.500v13.500c3.500 0 6.500.5 8.500 2 2-1.500 5-2 8.500-2V4.500C17 4.500 14 5 12 6.500zM12 6.500V20"/>',
   wand: '<path d="m4 20 10.500-10.500M12.500 7.500l4 4M17 3v4M15 5h4M20 12v3M18.500 13.500h3M8 3v3M6.500 4.500h3"/>',
@@ -40,16 +44,20 @@ const orb = (n, color, cls = '') => `<span class="orb ${cls}" style="--o:var(--$
 
 const NUTRIENTS = [['p', 'Protein'], ['c', 'Carbs'], ['f', 'Fat'], ['b', 'Fibre']];
 const ALL = [['kcal', 'Calories'], ...NUTRIENTS];
-const emojiOf = f => /paneer|cheese|mozzarella|tofu/i.test(f.name) && /dairy|pulse/.test(f.cat) ? '🧀' : CAT_EMOJI[f.cat] || '🍽️';
-const unitOf = k => k === 'kcal' ? 'kcal' : 'g';
+// Packaged foods have no category, so their picture is guessed from the name.
+const LOOKS = [[/paneer|cheese|tofu|mozzarella/i, '🧀'], [/ice ?cream|kulfi|cone/i, '🍨'], [/choco|cocoa|kitkat/i, '🍫'], [/butter ?milk|milk|curd|dahi|yog|lassi|chaas|skyr|raita/i, '🥛'], [/juice|drink|cola|soda|shake|water/i, '🥤'], [/\btea\b|coffee/i, '☕'], [/butter|ghee|\boil\b/i, '🧈'], [/biscuit|cookie|rusk|cracker/i, '🍪'], [/chips|bhujia|namkeen|\bsev\b|mixture|puff/i, '🥨'], [/bread|\bbun|\bpav\b|roti|paratha/i, '🍞'], [/noodle|pasta|maggi|vermicelli/i, '🍜'], [/\begg/i, '🥚'], [/chicken|mutton|meat/i, '🍗'], [/almond|cashew|peanut|\bnuts?\b|seeds/i, '🥜'], [/\boat|muesli|flakes|atta|flour|rice|\bdal\b|millet/i, '🌾'], [/\bbar\b|protein|whey/i, '💪'], [/pickle|sauce|ketchup|chutney|\bjam\b|honey/i, '🍯']];
+const EXACT = [[/^banana/i, '🍌'], [/^mango\b/i, '🥭'], [/^orange/i, '🍊'], [/^grapes/i, '🍇'], [/^guava/i, '🍈'], [/^(watermelon)/i, '🍉'], [/^rice/i, '🍚'], [/^potato \(/i, '🥔'], [/^sweet potato/i, '🍠'], [/^avocado/i, '🥑'], [/^oats/i, '🥣'], [/^tea\b|^coffee/i, '☕']];
+const emojiOf = f => EXACT.find(([re]) => re.test(f.name))?.[1] || lookOf(f);
+const lookOf = f => /paneer|cheese|mozzarella|tofu/i.test(f.name) && /dairy|pulse/.test(f.cat) ? '🧀' : f.cat === 'custom' ? LOOKS.find(([re]) => re.test(f.name))?.[1] || '🍽️' : CAT_EMOJI[f.cat] || '🍽️';
+const unitOf = k => k === 'kcal' ? 'kcal' : k === 'steps' ? 'steps' : 'g';
 const quad = n => `<div class="quad num">${NUTRIENTS.map(([k, l]) => `<div><b>${r1(n[k])}g</b><span><i class="dot" style="background:var(--${k})"></i>${l}</span></div>`).join('')}</div>`;
 const sum = list => list.reduce((t, e) => { for (const [k] of ALL) t[k] += e.n[k]; return t; }, { kcal: 0, p: 0, c: 0, f: 0, b: 0 });
 
 /* ---------- state ---------- */
 let state = store.load();
 let selected = todayKey(), knownToday = selected, screen = 'home';
-let allFoods = [];
-const refreshFoods = () => { allFoods = [...state.custom, ...FOODS]; };
+let allFoods = [], products = [];
+const refreshFoods = () => { const mine = new Set(state.custom.map(f => f.id)); allFoods = [...state.custom, ...FOODS, ...products.filter(f => !mine.has(f.id))]; };
 refreshFoods();
 const myTargets = () => targets(state.profile);
 const dayOf = key => state.days[key] || store.emptyDay();
@@ -64,6 +72,8 @@ function removeEntries(key, ids) {
   persist();
 }
 function setTargets(day) { const { kcal, p, c, f, b } = myTargets(); day.targets = { kcal, p, c, f, b, m: store.stamp(day.targets?.m) }; }
+const stepsOf = key => state.days[key]?.steps?.n || 0;
+const stepGoal = () => state.profile.stepGoal || 8000;
 const eat = list => list.length && navigator.vibrate?.(8);
 
 function addEntries(list, key = selected) {
@@ -75,7 +85,9 @@ function addEntries(list, key = selected) {
   eat(list);
 }
 const makeEntry = (food, grams, label = '') => ({ id: store.uid(), t: Date.now(), m: store.stamp(), foodId: food.id, name: food.name, cat: food.cat, grams, label, n: scale(food.n, grams) });
-const amountText = e => e.label ? `${e.label} · ${r1(e.grams)} g` : `${r1(e.grams)} g`;
+/** "2 piece" reads as "2 pieces". */
+const plural = label => { const [, n, u] = /^([\d.]+) (piece|slice|cup|katori|bowl|glass|plate|scoop|handful|serving|packet|can|bottle|bar|cube|peg|shot)$/.exec(label) || []; return n > 1 ? `${n} ${u}${u === 'glass' ? 'es' : 's'}` : label; };
+const amountText = e => e.label ? `${plural(e.label)} · ${r1(e.grams)} g` : `${r1(e.grams)} g`;
 
 /* ---------- toast & sheet ---------- */
 let toastTimer;
@@ -90,9 +102,10 @@ function toast(text, action, fn) {
 function hideToast() { const t = $('#toast'); if (t.hidePopover && t.matches(':popover-open')) t.hidePopover(); }
 
 const sheet = $('#sheet');
-let closing = 0;
+let closing = 0, stale = false, onSheetClose = null;
 function openSheet(title, html) {
   clearTimeout(closing);
+  onSheetClose?.(); onSheetClose = null;
   sheet.classList.remove('closing');
   sheet.innerHTML = `<div class="grab"></div><div class="sheet-head"><h2 tabindex="-1" autofocus>${esc(title)}</h2><button type="button" class="icon-btn" data-close aria-label="Close">${icon('x')}</button></div>${html}`;
   sheet.setAttribute('aria-label', title);
@@ -109,7 +122,8 @@ function openSheet(title, html) {
 function closeSheet() {
   if (!sheet.open || sheet.classList.contains('closing')) return;
   sheet.classList.add('closing');
-  closing = setTimeout(() => { sheet.classList.remove('closing'); sheet.close(); }, 230);
+  onSheetClose?.(); onSheetClose = null;
+  closing = setTimeout(() => { sheet.classList.remove('closing'); sheet.close(); if (stale && !$('#app').hidden) { const y = scrollY; render(); scrollTo(0, y); } }, 230);
 }
 sheet.addEventListener('cancel', e => { e.preventDefault(); closeSheet(); });
 sheet.addEventListener('click', e => { if (e.target === sheet) closeSheet(); });
@@ -224,7 +238,7 @@ const setTheme = c => $('meta[name=theme-color]').setAttribute('content', c);
 const TABS = [['home', 'home', 'Today'], ['foods', 'book', 'Foods'], ['add', 'wand', 'Add food'], ['stats', 'chart', 'Progress'], ['me', 'user', 'Profile']];
 function showApp() {
   $('#onboard').hidden = true; $('#onboard').innerHTML = ''; $('#app').hidden = false;
-  $('#nav').innerHTML = TABS.map(([id, ic, label]) => `<button type="button" data-go="${id}" class="${id === 'add' ? 'add' : ''}" aria-label="${label}" title="${label}">${icon(ic)}</button>`).join('');
+  $('#nav').innerHTML = '<i class="ind"></i>' + TABS.map(([id, ic, label]) => `<button type="button" data-go="${id}" class="${id === 'add' ? 'add' : ''}" aria-label="${label}">${icon(ic)}<em aria-hidden="true">${label}</em></button>`).join('');
   $$('#nav button').forEach(b => { b.onclick = () => b.dataset.go === 'add' ? focusComposer() : go(b.dataset.go); });
   go('home');
 }
@@ -232,8 +246,9 @@ function go(id) {
   screen = id;
   for (const s of ['home', 'foods', 'stats', 'me']) $('#' + s).hidden = s !== id;
   $$('#nav button').forEach(b => b.dataset.go === id ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  $('#nav').style.setProperty('--i', TABS.findIndex(([t]) => t === id));
   setTheme(id === 'home' ? '#127a37' : '#eef6ef');
-  if (id === 'foods') foodQuery = '';
+  if (id === 'foods') foodQuery = brand = '';
   render();
   scrollTo(0, 0);
 }
@@ -242,60 +257,111 @@ function focusComposer() {
   $('#meal').focus({ preventScroll: true });
   $('#composer').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
-function render() { ({ home: renderHome, foods: renderFoods, stats: renderStats, me: renderMe })[screen](); }
+function render() { stale = false; ({ home: renderHome, foods: renderFoods, stats: renderStats, me: renderMe })[screen](); }
 
 /* ---------- home ---------- */
-let shown = { kcal: 0, p: 0, c: 0, f: 0, b: 0 }; // what is on screen now, so changes animate from it
+const nothing = () => ({ kcal: 0, p: 0, c: 0, f: 0, b: 0, steps: 0 });
+let shown = nothing(); // what is on screen now, so changes animate from it
 let newIds = new Set();
+let stripSize = new ResizeObserver(() => {});
 function renderHome() { renderHero(); renderQuick(); renderPreview(); renderLog(); }
+const pct = v => Math.min(100, Math.max(0, v || 0));
+const ring = (value, attr = '') => `<svg class="ring" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="44"/><circle class="on" cx="50" cy="50" r="44" pathLength="100" ${attr} style="stroke-dasharray:${pct(value)} 200;${value > 0 ? '' : 'opacity:0'}"/></svg>`;
 
 function renderHero() {
-  const t = targetsFor(selected), got = sum(dayOf(selected).entries);
+  const t = targetsFor(selected), got = { ...sum(dayOf(selected).entries), steps: stepsOf(selected) };
   const hour = new Date().getHours();
   const name = state.profile.name;
   const hello = hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
-  const today = todayKey();
-  const logged = Object.keys(state.days).filter(k => state.days[k].entries.length && k <= today).sort();
-  let from = [shift(today, -13), logged[0] || today].sort()[0];
-  if (from < shift(today, -180)) from = shift(today, -180);
-  if (selected < from) from = shift(selected, -3);
-  const days = [];
-  for (let k = from; k <= today; k = shift(k, 1)) days.push(k);
+  const today = todayKey(), goal = stepGoal();
+  // Whole weeks ending today, one week per page, so no day is ever cut off.
+  const age = k => Math.round((dateOf(today) - dateOf(k)) / 864e5);
+  const first = Object.keys(state.days).filter(k => state.days[k].entries.length && k <= today).sort()[0] || today;
+  const weeks = Math.max(2, Math.ceil((Math.min(age(first), 180) + 1) / 7), Math.floor(age(selected) / 7) + 1);
+  const dayButton = k => {
+    const d = dateOf(k), day = state.days[k], share = day?.entries.length ? Math.max(4, pct(sum(day.entries).kcal / targetsFor(k).kcal * 100)) : 0;
+    return `<button type="button" class="day" data-day="${k}" aria-pressed="${k === selected}" aria-label="${d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}${share ? ', food logged' : ''}"><small>${k === today ? 'Today' : d.toLocaleDateString('en-GB', { weekday: 'short' })}</small><span>${ring(share)}<b>${d.getDate()}</b></span></button>`;
+  };
   const left = Math.round(t.kcal) - Math.round(got.kcal);
-  const pct = v => Math.min(100, Math.max(0, v));
   $('#hero').innerHTML = `<div class="hero-top"><button type="button" class="avatar" id="to-me" aria-label="Open profile">${name ? esc([...name][0].toUpperCase()) : icon('user')}</button>
-    <div class="hello"><small>${hello}</small><b>${esc(name || 'Welcome')} 👋</b></div>
+    <div class="hello"><small>${hello}</small><b>${esc(name || 'Welcome')} <i class="wave">👋</i></b></div>
     <span class="cal">${icon('cal')}<input type="date" id="date" aria-label="Go to date" max="${today}" value="${selected}"></span></div>
-    <div class="days" role="group" aria-label="Choose a day">${days.map(k => { const d = dateOf(k); return `<button type="button" class="day ${state.days[k]?.entries.length ? 'has' : ''}" data-day="${k}" aria-pressed="${k === selected}" aria-label="${d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}">${d.toLocaleDateString('en-GB', { weekday: 'short' }).slice(0, 2)}<b>${d.getDate()}</b></button>`; }).join('')}</div>
-    <p class="eaten-label">${selected === today ? 'Today’s calories' : 'Calories · ' + dayName(selected)}</p>
-    <div class="eaten"><span data-count="kcal">${r0(shown.kcal)}</span><small>kcal</small></div>
+    <div class="weeks"><button type="button" class="week-btn" id="older" aria-label="Earlier week">${icon('back')}</button><div class="days" role="group" aria-label="Choose a day">${Array.from({ length: weeks }, (_, w) => `<div class="week">${Array.from({ length: 7 }, (_, i) => dayButton(shift(today, -(weeks - w) * 7 + i + 1))).join('')}</div>`).join('')}</div><button type="button" class="week-btn" id="newer" aria-label="Later week">${icon('back')}</button></div>
+    <div class="hero-main"><div><p class="eaten-label">${selected === today ? 'Today’s calories' : 'Calories · ' + dayName(selected)}</p>
+      <div class="eaten"><span data-count="kcal">${r0(shown.kcal)}</span><small>kcal</small></div></div>
+      <button type="button" class="step-ring" id="to-steps" aria-label="Steps: ${r0(got.steps)} of ${r0(goal)}. Open steps">${ring(shown.steps / goal * 100, `data-ring="${got.steps / goal * 100}"`)}<span class="num">${icon('steps')}<b data-count="steps">${r0(shown.steps)}</b><small>${got.steps >= goal ? 'Goal met' : 'steps'}</small></span></button></div>
     <div class="left-row num"><span>${left >= 0 ? 'Calories left' : 'Over target by'}</span><span>${r0(Math.abs(left))} of ${r0(t.kcal)}</span></div>
     <div class="bar ${left < 0 ? 'over' : ''}"><div><i data-w="${pct(got.kcal / t.kcal * 100)}" style="width:${pct(shown.kcal / t.kcal * 100)}%"></i></div></div>`;
   $('#macros').innerHTML = NUTRIENTS.map(([k, l]) => {
     const rest = Math.round(t[k]) - Math.round(got[k]);
-    return `<div class="card macro num"><header>${l}${orb(k, k, 'sm')}</header><div class="v"><span data-count="${k}">${r1(shown[k])}</span> <small>/ ${r0(t[k])} g</small></div><div class="thin"><i data-w="${pct(got[k] / t[k] * 100)}" style="width:${pct(shown[k] / t[k] * 100)}%;background:var(--${k})"></i></div><span class="rest">${rest > 0 ? `${r0(rest)} g left` : rest === 0 ? 'Target reached' : `${r0(-rest)} g over`}</span></div>`;
+    return `<button type="button" class="card macro num" data-k="${k}" style="--o:var(--${k})" aria-label="${l}: ${r1(got[k])} of ${r0(t[k])} grams. Show details"><span class="head">${l}${orb(rest <= 0 ? 'check' : k, k, 'sm')}</span><span class="v"><span data-count="${k}">${r1(shown[k])}</span> <small>/ ${r0(t[k])} g</small></span><span class="thin"><i data-w="${pct(got[k] / t[k] * 100)}" style="width:${pct(shown[k] / t[k] * 100)}%;background:var(--${k})"></i></span><span class="rest">${rest > 0 ? `${r0(rest)} g left` : rest === 0 ? 'Target reached' : `${r0(-rest)} g over`}</span></button>`;
   }).join('');
   animate(got);
 
   $('#to-me').onclick = () => go('me');
+  $('#to-steps').onclick = () => stepsSheet();
+  $$('#macros [data-k]').forEach(b => { b.onclick = () => nutrientSheet(b.dataset.k); });
   const date = $('#date');
   date.onclick = () => { try { date.showPicker?.(); } catch { /* the native control opens itself */ } };
   date.onchange = () => { if (date.value && date.value <= todayKey()) selectDay(date.value); };
   $$('.day').forEach(b => { b.onclick = () => selectDay(b.dataset.day); });
-  const strip = $('.days'), on = $('.day[aria-pressed=true]');
-  strip.scrollLeft = on.offsetLeft - strip.clientWidth + on.offsetWidth + (selected === today ? 20 : strip.clientWidth / 2);
+  const strip = $('.days');
+  let page = weeks - 1 - Math.floor(age(selected) / 7), touched = -1e9, timer;
+  const at = () => Math.round(strip.scrollLeft / (strip.clientWidth || 1));
+  const arrows = () => { $('#older').disabled = page <= 0; $('#newer').disabled = page >= weeks - 1; };
+  const settle = () => { strip.scrollTo({ left: page * strip.clientWidth, behavior: 'instant' }); arrows(); };
+  const turn = by => { page = Math.min(Math.max(page + by, 0), weeks - 1); strip.scrollTo({ left: page * strip.clientWidth, behavior: 'smooth' }); arrows(); };
+  settle();
+  // Only a swipe changes the week. Browsers also move the strip by themselves when the window changes; that is undone.
+  const now = () => performance.now();
+  for (const type of ['pointerdown', 'touchmove', 'wheel', 'focusin']) strip.addEventListener(type, () => { touched = now(); }, { passive: true });
+  strip.onscroll = () => {
+    const swiping = now() - touched < 1000;
+    if (swiping) touched = now();
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (!strip.isConnected || at() === page) return; if (swiping) { page = at(); arrows(); } else settle(); }, 120);
+  };
+  stripSize.disconnect(); stripSize = new ResizeObserver(settle); stripSize.observe(strip);
+  $('#older').onclick = () => turn(-1);
+  $('#newer').onclick = () => turn(1);
 }
+/** Bars for the seven days up to the chosen one. */
+function weekBars(valueOf, target, color, unit) {
+  const days = Array.from({ length: 7 }, (_, i) => shift(selected, i - 6)), values = days.map(valueOf), max = Math.max(target, ...values) * 1.05 || 1;
+  return `<div class="week-bars" style="--o:var(--${color});--goal:${target / max * 100}%" role="img" aria-label="${days.map((k, i) => `${dayName(k)}: ${r1(values[i])} ${unit}`).join(', ')}">${days.map((k, i) => `<div title="${dayName(k)}: ${r1(values[i])} ${unit}" class="${values[i] >= target ? 'met' : ''}"><span><i style="height:${values[i] ? Math.max(3, values[i] / max * 100) : 0}%;animation-delay:${i * 40}ms"></i></span><small>${dateOf(k).toLocaleDateString('en-GB', { weekday: 'short' })}</small></div>`).join('')}</div>`;
+}
+const SOURCES = {
+  p: ['paneer', 'soya-chunks-dry', 'egg-boiled', 'chicken-breast-cooked', 'dal-cooked', 'curd'], c: ['rice-cooked', 'roti', 'banana', 'poha', 'oats-dry', 'potato-boiled'],
+  f: ['almonds', 'walnuts', 'peanut-butter', 'ghee', 'paneer', 'avocado'], b: ['guava', 'rajma-boiled', 'oats-dry', 'chia-seeds', 'apple', 'broccoli'],
+};
+const foodById = id => FOODS.find(f => f.id === id);
+/** A usual helping: the food's first unit, or several when one is tiny (an almond) or small (a paneer cube). */
+const portion = f => { const [u, g] = Object.entries(f.units || {})[0] || ['', 100], many = g < 5 && u === 'piece' ? 10 : g <= 20 && u === 'piece' ? 5 : 1; return { grams: g * many, label: u ? `${many} ${u}` : '100 g' }; };
+function nutrientSheet(k) {
+  const label = NUTRIENTS.find(([x]) => x === k)[1], target = targetsFor(selected)[k], { entries } = dayOf(selected), got = sum(entries)[k], rest = target - got;
+  const byFood = new Map();
+  for (const e of entries) byFood.set(e.name, (byFood.get(e.name) || 0) + e.n[k]);
+  const top = [...byFood].filter(([, v]) => v >= .05).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  openSheet(label, `<div class="detail" style="--o:var(--${k})"><div class="detail-ring num">${ring(got / target * 100)}<span><b>${r1(got)}</b><small>of ${r0(target)} g</small></span></div>
+    <p class="muted" style="text-align:center">${rest >= .5 ? `${r0(rest)} g to go` : 'Target reached'}</p>
+    <h3>Last 7 days</h3>${weekBars(key => sum(dayOf(key).entries)[k], target, k, 'g')}
+    ${top.length ? `<h3>Where it came from</h3>${top.map(([name, v]) => `<div class="share num"><span>${esc(name)}</span><b>${r1(v)} g</b><i style="width:${v / top[0][1] * 100}%"></i></div>`).join('')}` : ''}
+    <h3>Good sources</h3><div class="tiles3">${SOURCES[k].map(foodById).map(f => { const { grams, label: l } = portion(f); return `<button type="button" class="tile num" data-id="${f.id}"><span class="emoji">${emojiOf(f)}</span><b>${esc(f.name.replace(/ \(.*/, ''))}</b><small>${r1(f.n[k] * grams / 100)} g in ${plural(l)}</small></button>`; }).join('')}</div></div>`);
+  $$('.tile', sheet).forEach(b => { b.onclick = () => foodSheet({ food: foodById(b.dataset.id) }); });
+}
+
 let raf;
 function animate(to) {
   const from = { ...shown }, start = performance.now();
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   cancelAnimationFrame(raf);
-  const nodes = $$('[data-count]'), bars = $$('#home [data-w]');
+  const nodes = $$('[data-count]'), bars = $$('#home [data-w]'), rings = $$('#home [data-ring]');
   const step = now => {
     bars.forEach(b => { b.style.width = b.dataset.w + '%'; });
+    rings.forEach(c => { c.style.strokeDasharray = `${pct(c.dataset.ring)} 200`; c.style.opacity = c.dataset.ring > 0 ? 1 : 0; });
     const x = still ? 1 : Math.min(1, Math.max(0, (now - start) / 650)), e = 1 - (1 - x) ** 4;
     for (const k in to) shown[k] = from[k] + (to[k] - from[k]) * e;
-    nodes.forEach(n => { const k = n.dataset.count; n.textContent = k === 'kcal' ? r0(shown[k]) : r1(shown[k]); });
+    nodes.forEach(n => { const k = n.dataset.count; n.textContent = k === 'kcal' || k === 'steps' ? r0(shown[k]) : r1(shown[k]); });
     if (x < 1) raf = requestAnimationFrame(step);
   };
   raf = requestAnimationFrame(() => { raf = requestAnimationFrame(step); });
@@ -304,7 +370,20 @@ function selectDay(key) { selected = key; renderHero(); renderPreview(); renderL
 
 const meal = $('#meal');
 let picks = {}; // food chosen from the menu for the text being typed
-const parsed = () => parseMeal(meal.value, allFoods, { ...Object.fromEntries(Object.entries(state.choices).map(([q, c]) => [q, c.id])), ...picks });
+let nudges = {}; // amounts changed with the − and + buttons
+const parsed = () => parseMeal(meal.value, allFoods, { ...Object.fromEntries(Object.entries(state.choices).map(([q, c]) => [q, c.id])), ...picks }).map(it => {
+  const grams = it.status === 'ok' && nudges[it.query];
+  if (!grams) return it;
+  const [, n, unit] = /^([\d.]+) (.+)$/.exec(it.label || '') || [];
+  return { ...it, grams, label: unit ? `${fmt(n * grams / it.grams)} ${unit}` : '', exact: !unit, n: scale(it.food.n, grams) };
+});
+/** One tap changes a counted food by one piece, cup and so on (by half below 1), and a weighed one by 10 g. */
+function nudge(it, by) {
+  const count = parseFloat(it.label) || 0, whole = count ? it.grams / count : 0;
+  const step = !count ? 10 : count < 1 || (count === 1 && by < 0) ? whole / 2 : whole, next = it.grams + by * step;
+  if (next < (count ? whole / 2 - 1e-6 : 5) || next > MAX_GRAMS) return;
+  nudges[it.query] = next; navigator.vibrate?.(5); renderPreview();
+}
 function renderQuick() {
   const seen = new Map();
   for (const k of Object.keys(state.days).sort().reverse().slice(0, 30)) for (const e of [...state.days[k].entries].reverse()) if (!seen.has(e.name)) seen.set(e.name, e);
@@ -327,9 +406,9 @@ function renderPreview() {
   $('#meal-hint').hidden = !!items.length;
   const html = items.map((it, i) => {
     if (it.status === 'ok') {
-      const note = !it.sure ? '<small class="warn">Closest match. Tap the name to change it.</small>' : it.exact ? `<small>${r1(it.grams)} g</small>` : `<small>${it.label ? esc(it.label) + ' ≈ ' : 'Assuming '}${r1(it.grams)} g</small>`;
+      const note = !it.sure ? '<small class="warn">Closest match. Tap the name to change it.</small>' : it.exact ? `<small>${r1(it.grams)} g</small>` : `<small>${it.label ? esc(plural(it.label)) + ' ≈ ' : 'Assuming '}${r1(it.grams)} g</small>`;
       const label = it.options.length > 1 ? `<span class="pick"><span>${esc(it.food.name)}</span>${icon('down')}<select data-i="${i}" aria-label="Change food">${it.options.map(f => `<option value="${esc(f.id)}" ${f === it.food ? 'selected' : ''}>${esc(f.name)} (${r1(f.n.p)} g protein / 100 g)</option>`).join('')}</select></span>` : `<span class="pick">${esc(it.food.name)}</span>`;
-      return `<div class="hit"><div class="hit-top"><span class="emoji" style="background:#fff">${emojiOf(it.food)}</span><div>${label}<br>${note}</div><div class="kcal num">${r0(it.n.kcal)} <small>kcal</small></div></div>${quad(it.n)}</div>`;
+      return `<div class="hit"><div class="hit-top"><span class="emoji" style="background:#fff">${emojiOf(it.food)}</span><div>${label}<br>${note}</div><div class="kcal num">${r0(it.n.kcal)} <small>kcal</small></div></div>${quad(it.n)}<div class="stepper"><button type="button" data-by="-1" data-i="${i}" aria-label="Less ${esc(it.food.name)}">${icon('minus')}</button><b class="num">${it.label ? esc(plural(it.label)) : r1(it.grams) + ' g'}</b><button type="button" data-by="1" data-i="${i}" aria-label="More ${esc(it.food.name)}">${icon('plus')}</button></div></div>`;
     }
     if (it.status === 'unknown') return `<div class="miss"><p>“${esc(it.query)}” isn’t in the food list yet.</p><div class="btn-row"><button type="button" class="chip" data-online="${esc(it.query)}">Search packaged foods</button><button type="button" class="chip" data-create="${esc(it.query)}">Add it myself</button></div></div>`;
     return `<p class="hint">${it.status === 'toobig' ? `That’s more than ${MAX_GRAMS / 1000} kg. Check the amount for “${esc(it.query)}”.` : it.query ? `Add an amount for “${esc(it.query)}”.` : 'Now type the food name.'}</p>`;
@@ -337,19 +416,22 @@ function renderPreview() {
   const t = sum(ok);
   $('#preview').innerHTML = html + (ok.length > 1 ? `<div class="total num"><b>Total ${r0(t.kcal)} kcal</b><span>P ${r1(t.p)} · C ${r1(t.c)} · F ${r1(t.f)} · Fibre ${r1(t.b)} g</span></div>` : '')
     + (ok.length ? `<button type="submit" class="btn">${icon('plus')}Add ${ok.length > 1 ? ok.length + ' foods' : ''} to ${selected === todayKey() ? 'today' : esc(dayName(selected))}</button>` : '');
-  $$('#preview select').forEach(s => { s.onchange = () => { picks[items[s.dataset.i].query] = s.value; renderPreview(); }; });
+  $$('#preview select').forEach(s => { s.onchange = () => { picks[items[s.dataset.i].query] = s.value; delete nudges[items[s.dataset.i].query]; renderPreview(); }; });
+  $$('#preview [data-by]').forEach(b => { b.onclick = () => { const { i, by } = b.dataset; nudge(items[i], +by); $(`#preview [data-i="${i}"][data-by="${by}"]`)?.focus({ preventScroll: true }); }; });
   $$('#preview [data-online]').forEach(b => { b.onclick = () => onlineSheet(b.dataset.online); });
   $$('#preview [data-create]').forEach(b => { b.onclick = () => customSheet(null, b.dataset.create); });
 }
 function mealChanged() { meal.style.height = 'auto'; meal.style.height = meal.scrollHeight + 3 + 'px'; renderPreview(); }
 function commit(entries) {
-  const key = selected;
+  const key = selected, target = targetsFor(key), before = sum(dayOf(key).entries);
   addEntries(entries, key);
   newIds = new Set(entries.map(e => e.id));
   if (screen === 'home') { renderHero(); renderQuick(); renderPreview(); renderLog(); } else render();
   newIds = new Set();
   const t = sum(entries);
-  toast(`Added · ${r1(t.p)} g protein, ${r0(t.kcal)} kcal`, 'Undo', () => {
+  const reached = NUTRIENTS.filter(([k]) => before[k] < target[k] && before[k] + t[k] >= target[k]);
+  reached.forEach(([k]) => $(`#macros [data-k=${k}]`)?.classList.add('reached'));
+  toast(reached.length ? `${reached.map(([, l]) => l).join(' and ')} target reached 🎉` : `Added · ${r1(t.p)} g protein, ${r0(t.kcal)} kcal`, 'Undo', () => {
     removeEntries(key, entries.map(e => e.id)); render();
   });
 }
@@ -359,25 +441,30 @@ function submitMeal() {
   for (const i of ok) if (Object.hasOwn(picks, i.query)) state.choices[i.query] = { id: picks[i.query], m: store.stamp(state.choices[i.query]?.m) };
   // Anything we could not read stays in the box so it isn't lost.
   meal.value = items.filter(i => i.status !== 'ok' && i.query).map(i => i.query).join(', ');
-  picks = {};
+  picks = {}; nudges = {};
   meal.style.height = 'auto';
   meal.blur();
   commit(ok.map(i => makeEntry(i.food, i.grams, i.label)));
   if (innerWidth < 960) scrollTo({ top: 0, behavior: 'smooth' });
 }
-meal.oninput = mealChanged;
+meal.oninput = () => { nudges = {}; mealChanged(); };
 meal.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submitMeal(); } };
 $('#composer').onsubmit = e => { e.preventDefault(); submitMeal(); };
 $('#meal-clear').innerHTML = icon('x');
 $('#scan-label').innerHTML = `${icon('scan')}Scan a nutrition label`;
 $('#scan-label').onclick = () => pickLabel();
-$('#meal-clear').onclick = () => { meal.value = ''; picks = {}; mealChanged(); meal.focus(); };
+$('#meal-clear').onclick = () => { meal.value = ''; picks = {}; nudges = {}; mealChanged(); meal.focus(); };
+const EXAMPLES = ['20g soyabean, 50g paneer', '100g milky mist paneer', '2 rotis and 1 katori dal', '1 glass milk, 1 banana', '200g heritage curd', '2 eggs and 1 slice bread'];
+let example = 0;
+setInterval(() => { if (screen === 'home' && !document.hidden && !meal.value && document.activeElement !== meal) meal.placeholder = EXAMPLES[++example % EXAMPLES.length]; }, 4000);
 
+const starters = () => (new Date().getHours() < 11 ? ['egg-boiled', 'milk-toned', 'oats-dry', 'poha', 'banana', 'paratha'] : ['roti', 'dal-cooked', 'rice-cooked', 'paneer', 'curd', 'egg-boiled']).map(foodById);
 function renderLog() {
   const { entries } = dayOf(selected);
   $('#log').innerHTML = `<div class="section-head"><h2>${dayName(selected)}’s food</h2><span class="muted num">${entries.length ? `${entries.length} item${entries.length > 1 ? 's' : ''}` : ''}</span></div>` + (entries.length
     ? `<div class="card list">${[...entries].reverse().map(e => `<button type="button" class="row ${newIds.has(e.id) ? 'in' : ''}" data-id="${esc(e.id)}"><span class="emoji">${emojiOf(e)}</span><span class="t"><b>${esc(e.name)}</b><small class="num">${esc(amountText(e))}</small></span><span class="end num">${r1(e.n.p)} g protein<small>${r0(e.n.kcal)} kcal</small></span></button>`).join('')}</div>`
-    : `<div class="card empty">${orb('wand', 'green')}<b>Nothing logged yet</b>${selected === todayKey() ? 'Type your first food above to get started.' : 'You can still add food to this day.'}</div>`);
+    : `<div class="card start"><p><b>Nothing logged yet</b><span class="muted">Type above, or tap something to add it</span></p><div class="tiles3">${starters().map(f => { const { grams, label } = portion(f); return `<button type="button" class="tile num" data-start="${f.id}" aria-label="Add ${esc(f.name)}, ${label}"><span class="emoji">${emojiOf(f)}</span><b>${esc(f.name.replace(/ \(.*/, ''))}</b><small>${plural(label)}<br>${r0(f.n.kcal * grams / 100)} kcal</small><i>${icon('plus')}</i></button>`; }).join('')}</div></div>`);
+  $$('#log [data-start]').forEach(b => { b.onclick = () => { const f = foodById(b.dataset.start), { grams, label } = portion(f); commit([makeEntry(f, grams, label)]); }; });
   $$('#log .row').forEach(b => { b.onclick = () => { const e = entries.find(x => x.id === b.dataset.id); if (e) foodSheet({ entry: e, key: selected }); }; });
 }
 
@@ -469,9 +556,14 @@ function onlineSheet(query = '') {
     const timer = setTimeout(() => mine.abort('timeout'), 12000);
     res.innerHTML = '<div class="spin" role="status" aria-label="Searching"></div>';
     try {
-      const r = await fetch(`https://search.openfoodfacts.org/search?${new URLSearchParams({ q, page_size: 30, fields: 'code,product_name,brands,nutriments' })}`, { signal: mine.signal });
-      if (!r.ok) throw new Error(r.status);
-      const { hits = [] } = await r.json();
+      const search = async words => {
+        const r = await fetch(`https://search.openfoodfacts.org/search?${new URLSearchParams({ q: words, page_size: 30, fields: 'code,product_name,brands,nutriments' })}`, { signal: mine.signal });
+        if (!r.ok) throw new Error(r.status);
+        return (await r.json()).hits || [];
+      };
+      // Products sold in India come first.
+      const found = await Promise.all([search(`${q.replace(/[^\p{L}\p{N} ]/gu, ' ')} countries:"en:india"`).catch(() => []), search(q)]);
+      const hits = [...new Map(found.flat().map(h => [h.code, h])).values()];
       if (mine !== ctrl || !res.isConnected) return;
       const g = (h, k) => { const x = h.nutriments?.[k + '_100g']; return Number.isFinite(+x) && x !== null && x !== '' ? +x : null; };
       const foods = hits.map(h => {
@@ -591,18 +683,123 @@ function labelAmount(r) {
   live();
 }
 
+/* ---------- steps ---------- */
+const lastSent = () => Object.keys(state.days).filter(k => state.days[k].steps?.src === 'health').sort().pop();
+function saveSteps(key, n, src) {
+  const day = state.days[key] ||= store.emptyDay(), before = day.steps?.n || 0;
+  day.steps = { n: Math.round(n), src, m: store.stamp(day.steps?.m) };
+  persist();
+  if (before < stepGoal() && n >= stepGoal() && key === todayKey()) toast('Step goal reached 🎉');
+}
+let walked = 0, flushing = 0;
+function flushSteps() { // steps counted while the app is open
+  clearTimeout(flushing); flushing = 0;
+  if (!walked || !state.profile) return;
+  const key = todayKey(), n = stepsOf(key) + walked;
+  walked = 0;
+  saveSteps(key, n, 'live');
+  if (screen === 'home' && selected === key && !sheet.open) renderHero(); else stale = true;
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) flushSteps(); });
+async function toggleWalk() {
+  if (motion.counting()) { motion.finish(); flushSteps(); stepsSheet(); return; }
+  const ok = await motion.start(n => {
+    walked += n; flushing ||= setTimeout(flushSteps, 15000);
+    const live = $('#live-steps');
+    if (live) live.textContent = r0(stepsOf(todayKey()) + walked);
+  });
+  if (ok) stepsSheet(); else toast('Motion access was not allowed');
+}
+function stepsSheet() {
+  if (motion.counting()) flushSteps();
+  const key = selected, n = stepsOf(key), goal = stepGoal(), p = state.profile, isToday = key === todayKey(), on = isToday && motion.counting();
+  const km = n * (p.ft * 12 + p.inch) * .0254 * .414 / 1000, linked = !!state.stepKey?.id, last = lastSent();
+  const row = (id, ic, title, sub) => `<button type="button" class="row" id="${id}">${orb(ic, 'steps')}<span class="t"><b>${title}</b><small style="white-space:normal">${sub}</small></span>${icon('right')}</button>`;
+  openSheet(isToday ? 'Steps' : `Steps · ${dayName(key)}`, `<div class="detail" style="--o:var(--steps)"><div class="detail-ring num">${ring(n / goal * 100)}<span><b id="live-steps">${r0(n)}</b><small>of ${r0(goal)}</small></span></div>
+    <p class="muted num" style="text-align:center">${on ? 'Counting. Keep NutriLog open while you walk' : n ? `About ${r1(km)} km and ${r0(km * p.kg * .5)} kcal` : 'No steps yet'}</p>
+    <h3>Last 7 days</h3>${weekBars(stepsOf, goal, 'steps', 'steps')}
+    <div class="list boxed after">${cloud.user() ? row('s-auto', linked ? 'check' : 'phone', linked ? 'Automatic from iPhone' : 'Set up automatic steps', linked ? (last ? `On. Last day received: ${dayName(last)}` : 'Waiting for the first count') : 'Your iPhone sends its steps here by itself') : ''}${motion.canCount() && !linked && isToday ? row('s-walk', on ? 'x' : 'run', on ? 'Stop counting' : 'Count a walk now', on ? 'Your steps so far are saved' : 'Works while NutriLog is open on your screen') : ''}</div>
+    <form class="inline"><label>Type the steps<input class="input num" name="steps" inputmode="numeric" autocomplete="off" placeholder="e.g. 6500" value="${n || ''}"></label><button class="btn">Save</button></form>
+    <h3>Daily goal</h3><div class="wrap" style="justify-content:flex-start">${[5000, 8000, 10000, 12000].map(g => `<button type="button" class="chip num" data-goal="${g}" aria-pressed="${g === goal}">${r0(g)}</button>`).join('')}</div>
+    <p class="note">Your calorie target already includes your activity level, so steps don’t add extra calories to eat.${motion.canCount() ? '' : ' A PC has no step sensor. Steps from your phone show up here.'}</p></div>`);
+  if ($('#s-auto')) $('#s-auto').onclick = stepSetup;
+  if ($('#s-walk')) $('#s-walk').onclick = toggleWalk;
+  $$('[data-goal]', sheet).forEach(b => { b.onclick = () => { state.profile = { ...state.profile, stepGoal: +b.dataset.goal, m: store.stamp(state.profile.m) }; persist(); stepsSheet(); stale = true; }; });
+  $('form', sheet).onsubmit = e => {
+    e.preventDefault();
+    const text = e.target.elements.steps.value.replace(/[,\s]/g, ''), v = Number(text || NaN);
+    if (!(v >= 0 && v <= 200000)) { toast('Enter a number of steps, like 6500'); return; }
+    stale = true; closeSheet(); saveSteps(key, v, 'typed');
+  };
+}
+async function stepSetup() {
+  if (!state.stepKey?.id) {
+    const b = $('#s-auto');
+    b.disabled = true;
+    try { state.stepKey = { id: await cloud.connectSteps(), m: store.stamp(state.stepKey?.m) }; persist(); } catch (e) {
+      b.disabled = false;
+      toast(e.code === 'offline' ? 'Connect to the internet and try again' : 'Could not set this up. Try again in a moment');
+      return;
+    }
+  }
+  const link = cloud.stepLink(state.stepKey.id);
+  openSheet('Automatic steps', `<p class="muted">Do this once on your iPhone, in Apple’s <b>Shortcuts</b> app. It takes about 3 minutes.</p>
+    <div class="status num" id="s-status" role="status"></div>
+    <h3>1. Copy your private link</h3><div class="copy"><input class="input" id="s-link" readonly aria-label="Your private link" value="${esc(link)}"><button type="button" class="btn" id="s-copy">${icon('copy')}Copy</button></div>
+    <p class="note">Keep it to yourself. Anyone who has it could add steps to your log, but can’t see anything in it.</p>
+    <h3>2. Make the shortcut</h3><ol class="how">
+      <li>Open <b>Shortcuts</b> and tap <b>+</b>.</li>
+      <li>Add the action <b>Find Health Samples</b>. Set <b>Type</b> to <b>Steps</b>, then add a filter: <b>Start Date</b> is <b>today</b>. Allow access to Health.</li>
+      <li>Add <b>Calculate Statistics</b> and set it to <b>Sum</b>.</li>
+      <li>Add <b>Get Contents of URL</b> and paste your link. With the cursor at the very end, after the <b>=</b>, insert the <b>Statistics</b> result from the bar above the keyboard.</li>
+      <li>Tap the arrow on that action and set <b>Method</b> to <b>POST</b>.</li>
+      <li>Name it <b>Send steps</b> and run it once. Allow what it asks for. The box above turns green.</li></ol>
+    <h3>3. Make it automatic</h3><ol class="how">
+      <li>In Shortcuts, open <b>Automation</b>, tap <b>+</b>, then <b>App</b>.</li>
+      <li>Choose an app you open many times a day, such as WhatsApp. Pick <b>Is Opened</b> and <b>Run Immediately</b>.</li>
+      <li>Choose <b>Send steps</b>. From then on, every time you open that app your steps update here and on your PC.</li></ol>
+    <p class="note">An iPhone keeps Health closed while it is locked, so steps are sent when you open the app you chose. If you wear an Apple Watch, add one more filter in part 2, <b>Source</b> is your watch, or steps may count twice.</p>
+    <div class="btn-row"><button type="button" class="btn danger" id="s-off">Turn off</button><button type="button" class="btn" data-done>Done</button></div>`);
+  const show = () => {
+    const el = $('#s-status'), last = lastSent();
+    if (!el) return;
+    el.classList.toggle('ok', !!last);
+    el.innerHTML = last ? `${icon('check')}<span>Working. ${dayName(last)}: ${r0(stepsOf(last))} steps</span>` : '<div class="spin"></div><span>Waiting for the first count from your iPhone</span>';
+  };
+  show();
+  const poll = setInterval(async () => { if (!document.hidden) { await syncNow(); show(); } }, 5000);
+  onSheetClose = () => clearInterval(poll);
+  $('#s-copy').onclick = async () => { try { await navigator.clipboard.writeText(link); toast('Link copied'); } catch { $('#s-link').select(); toast('Press and hold the link to copy it'); } };
+  $('[data-done]', sheet).onclick = closeSheet;
+  $('#s-off').onclick = async e => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    try { await cloud.disconnectSteps(state.stepKey.id); } catch (err) { if (err.code !== 'denied') { b.disabled = false; toast('Could not turn it off. Check your internet connection and try again'); return; } }
+    state.stepKey = { id: '', m: store.stamp(state.stepKey.m) };
+    persist(); stepsSheet(); stale = true; toast('Automatic steps are off');
+  };
+}
+
 /* ---------- foods ---------- */
-let foodQuery = '';
+let foodQuery = '', brand = '';
+/** Everything from one brand, or every brand's paneer (plain paneer before dishes made with it). */
+const ofBrand = b => {
+  const key = norm(b), dish = f => !/paneer( (slices|cubes|low fat|fresh).*| approx)?$/.test(norm(f.name));
+  return products.filter(f => b === 'Paneer' ? /\bpaneer\b/i.test(f.name) : norm(f.name).startsWith(key)).sort((x, y) => (b === 'Paneer' ? dish(x) - dish(y) : 0) || x.name.localeCompare(y.name));
+};
+const BRANDS = ['Paneer', 'Milky Mist', 'Heritage', 'Amul', 'Anand', 'Mother Dairy', 'Nandini', 'iD', 'Akshayakalpa', 'Country Delight', 'Epigamia', 'Britannia', 'Haldiram', 'Yoga Bar', 'Maggi'];
 function renderFoods() {
   const el = $('#foods');
-  el.innerHTML = `<h1>Foods</h1><div class="search">${icon('search')}<input class="input" type="search" id="fq" placeholder="Search ${allFoods.length} foods" aria-label="Search foods" autocomplete="off" enterkeyhint="search" value="${esc(foodQuery)}"></div>
-    <div class="foods-actions"><button type="button" class="chip" id="f-new">${icon('plus')}New food</button><button type="button" class="chip" id="f-online">${icon('globe')}Packaged foods</button><button type="button" class="chip" id="f-scan">${icon('scan')}Scan label</button></div><div id="flist"></div>`;
+  el.innerHTML = `<h1>Foods</h1><div class="search">${icon('search')}<input class="input" type="search" id="fq" placeholder="Search ${r0(allFoods.length)} foods and brands" aria-label="Search foods" autocomplete="off" enterkeyhint="search" value="${esc(foodQuery)}"></div>
+    <div class="foods-actions"><button type="button" class="chip" id="f-new">${icon('plus')}New food</button><button type="button" class="chip" id="f-online">${icon('globe')}Packaged foods</button><button type="button" class="chip" id="f-scan">${icon('scan')}Scan label</button></div><div class="quick brands" role="group" aria-label="Popular brands">${BRANDS.map(b => `<button type="button" class="chip" data-brand="${b}">${b}</button>`).join('')}</div><div id="flist"></div>`;
   const row = f => `<button type="button" class="row" data-id="${esc(f.id)}"><span class="emoji">${emojiOf(f)}</span><span class="t"><b>${esc(f.name)}</b><small class="num">C ${r1(f.n.c)} · F ${r1(f.n.f)} · Fibre ${r1(f.n.b)} g</small></span><span class="end num">${r1(f.n.p)} g protein<small>${r0(f.n.kcal)} kcal</small></span></button>`;
   const draw = () => {
     const block = (title, list, extra = '') => list.length ? `<div class="section-head"><h2>${title}</h2>${extra}</div><div class="card list">${list.map(row).join('')}</div>` : '';
-    const hits = searchFoods(foodQuery, allFoods, 40).map(m => m.food);
-    $('#flist').innerHTML = foodQuery.trim()
-      ? block('Results', hits, '<span class="muted">per 100 g</span>') || `<div class="card empty"><b>No match for “${esc(foodQuery)}”</b>Add it as a new food, or search packaged foods.</div>`
+    const hits = searchFoods(foodQuery, allFoods, 100).map(m => m.food);
+    $$('[data-brand]', el).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.brand === brand)));
+    $('#flist').innerHTML = brand ? block(brand === 'Paneer' ? 'Paneer by brand' : brand, ofBrand(brand), '<span class="muted">per 100 g</span>') || '<div class="spin"></div>'
+      : foodQuery.trim()
+      ? block('Results', hits, '<span class="muted">per 100 g</span>') || `<div class="card empty"><b>No match for “${esc(foodQuery)}”</b>Search packaged foods online, scan the label, or add it as a new food.</div>`
       : block('My foods', state.custom, '<button type="button" class="link" id="f-edit">Edit</button>') + block('All foods', [...FOODS].sort((a, b) => a.name.localeCompare(b.name)), '<span class="muted">per 100 g</span>');
     $$('#flist .row').forEach(b => { b.onclick = () => foodSheet({ food: allFoods.find(f => f.id === b.dataset.id) }); });
     const edit = $('#f-edit');
@@ -611,7 +808,8 @@ function renderFoods() {
       $$('.row', sheet).forEach(b => { b.onclick = () => customSheet(state.custom.find(f => f.id === b.dataset.id)); });
     };
   };
-  $('#fq').oninput = e => { foodQuery = e.target.value; draw(); };
+  $('#fq').oninput = e => { foodQuery = e.target.value; brand = ''; draw(); };
+  $$('[data-brand]', el).forEach(b => { b.onclick = () => { brand = brand === b.dataset.brand ? '' : b.dataset.brand; $('#fq').value = foodQuery = ''; draw(); }; });
   $('#f-new').onclick = () => customSheet(null, foodQuery.trim());
   $('#f-scan').onclick = () => pickLabel();
   $('#f-online').onclick = () => onlineSheet(foodQuery.trim());
@@ -621,25 +819,25 @@ function renderFoods() {
 /* ---------- progress ---------- */
 let metric = 'p', range = 7;
 function renderStats() {
-  const today = todayKey(), t = myTargets();
-  const days = Array.from({ length: range }, (_, i) => { const key = shift(today, i - range + 1), { entries } = dayOf(key); return { key, logged: entries.length > 0, n: sum(entries) }; });
-  const logged = days.filter(d => d.logged);
-  const avg = k => logged.length ? logged.reduce((s, d) => s + d.n[k], 0) / logged.length : 0;
+  const today = todayKey(), t = { ...myTargets(), steps: stepGoal() };
+  const days = Array.from({ length: range }, (_, i) => { const key = shift(today, i - range + 1), { entries } = dayOf(key), steps = stepsOf(key); return { key, food: entries.length > 0, logged: metric === 'steps' ? steps > 0 : entries.length > 0, n: { ...sum(entries), steps } }; });
+  const logged = days.filter(d => d.food), drawn = days.filter(d => d.logged);
+  const avg = k => drawn.length ? drawn.reduce((s, d) => s + d.n[k], 0) / drawn.length : 0;
   let streak = 0;
   for (let k = dayOf(today).entries.length ? today : shift(today, -1); dayOf(k).entries.length; k = shift(k, -1)) streak++;
-  const label = ALL.find(([k]) => k === metric)[1], u = unitOf(metric);
+  const u = unitOf(metric), count = v => metric === 'kcal' || metric === 'steps' ? r0(v) : r1(v);
   const max = Math.max(t[metric], ...days.map(d => d.n[metric])) * 1.12;
   $('#stats').innerHTML = `<h1>Progress</h1>
     <div class="seg" role="group" aria-label="Period">${[7, 30].map(r => `<button type="button" data-r="${r}" aria-pressed="${r === range}">${r} days</button>`).join('')}</div>
-    <div class="card chart-card"><div class="quick" style="margin-top:0;margin-bottom:20px" role="group" aria-label="Nutrient">${ALL.map(([k, l]) => `<button type="button" class="chip" data-m="${k}" aria-pressed="${k === metric}">${l}</button>`).join('')}</div>
-      <div class="figure num"><div><span class="muted">Daily average</span><div class="v">${metric === 'kcal' ? r0(avg(metric)) : r1(avg(metric))} <small>${u}</small></div></div><span class="muted" style="text-align:right">${logged.length} of ${range}<br>days logged</span></div>
+    <div class="card chart-card"><div class="quick" style="margin-top:0;margin-bottom:20px" role="group" aria-label="Nutrient">${[...ALL, ['steps', 'Steps']].map(([k, l]) => `<button type="button" class="chip" data-m="${k}" aria-pressed="${k === metric}">${l}</button>`).join('')}</div>
+      <div class="figure num"><div><span class="muted">Daily average</span><div class="v">${count(avg(metric))} <small>${u}</small></div></div><span class="muted" style="text-align:right">${drawn.length} of ${range}<br>days logged</span></div>
       <div class="chart"><div class="plot"><div class="goal" style="bottom:${t[metric] / max * 100}%"><em class="num">Target ${r0(t[metric])} ${u}</em></div>${days.map((d, i) => {
     const date = dateOf(d.key), show = range === 7 || (range - 1 - i) % 7 === 0;
-    return `<button type="button" class="col" data-i="${i}" aria-label="${dayName(d.key)}: ${d.logged ? `${r1(d.n[metric])} ${u}` : 'nothing logged'}">${d.logged ? `<i style="height:${Math.max(1, d.n[metric] / max * 100)}%;background:var(--${metric})"></i>` : ''}${show ? `<span>${range === 7 ? date.toLocaleDateString('en-GB', { weekday: 'short' }) : date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span>` : ''}</button>`;
+    return `<button type="button" class="col" data-i="${i}" aria-label="${dayName(d.key)}: ${d.logged ? `${count(d.n[metric])} ${u}` : 'nothing logged'}">${d.logged ? `<i style="height:${Math.max(1, d.n[metric] / max * 100)}%;background:var(--${metric})"></i>` : ''}${show ? `<span>${range === 7 ? date.toLocaleDateString('en-GB', { weekday: 'short' }) : date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span>` : ''}</button>`;
   }).join('')}</div><div class="tip num" hidden></div></div></div>
     <div class="tiles">${[['p', 'Protein'], ['b', 'Fibre']].map(([k, l]) => { const hit = logged.filter(d => d.n[k] >= t[k]).length; return `<div class="card macro num"><header>${l} target met${orb(k, k, 'sm')}</header><div class="v">${hit} <small>of ${logged.length} days</small></div></div>`; }).join('')}
       <div class="card macro num" style="grid-column:1/-1"><header>Logging streak${orb('flame', 'c', 'sm')}</header><div class="v">${streak} <small>day${streak === 1 ? '' : 's'} in a row</small></div></div></div>
-    <details class="card"><summary>Daily history</summary><div class="scroll"><table><thead><tr><th>Day</th>${ALL.map(([k, l]) => `<th>${k === 'kcal' ? 'kcal' : l}</th>`).join('')}</tr></thead><tbody>${[...logged].reverse().map(d => `<tr><td><button type="button" class="link" data-open="${d.key}">${dayName(d.key)}</button></td>${ALL.map(([k]) => `<td>${k === 'kcal' ? r0(d.n[k]) : r1(d.n[k])}</td>`).join('')}</tr>`).join('') || '<tr><td colspan="6">Nothing logged in this period</td></tr>'}</tbody></table></div></details>`;
+    <details class="card"><summary>Daily history</summary><div class="scroll"><table><thead><tr><th>Day</th>${ALL.map(([k, l]) => `<th>${k === 'kcal' ? 'kcal' : l}</th>`).join('')}<th>Steps</th></tr></thead><tbody>${days.filter(d => d.food || d.n.steps).reverse().map(d => `<tr><td><button type="button" class="link" data-open="${d.key}">${dayName(d.key)}</button></td>${ALL.map(([k]) => `<td>${k === 'kcal' ? r0(d.n[k]) : r1(d.n[k])}</td>`).join('')}<td>${r0(d.n.steps)}</td></tr>`).join('') || '<tr><td colspan="7">Nothing logged in this period</td></tr>'}</tbody></table></div></details>`;
   const el = $('#stats');
   const keep = fn => { const y = scrollY, x = $('.quick', el).scrollLeft; fn(); renderStats(); scrollTo(0, y); $('.quick', el).scrollLeft = x; };
   $$('[data-r]', el).forEach(b => { b.onclick = () => keep(() => { range = +b.dataset.r; }); });
@@ -649,7 +847,7 @@ function renderStats() {
   $$('.col', el).forEach(c => {
     const on = () => {
       const d = days[c.dataset.i];
-      tip.hidden = false; tip.textContent = `${dayName(d.key)} · ${d.logged ? `${metric === 'kcal' ? r0(d.n.kcal) : r1(d.n[metric])} ${u}` : 'not logged'}`;
+      tip.hidden = false; tip.textContent = `${dayName(d.key)} · ${d.logged ? `${count(d.n[metric])} ${u}` : 'not logged'}`;
       const half = tip.offsetWidth / 2;
       tip.style.left = Math.min(Math.max(c.offsetLeft + c.offsetWidth / 2, half), chart.clientWidth - half) + 'px';
     };
@@ -670,10 +868,12 @@ function renderMe() {
   const line = (id, ic, color, title, sub, cls = '') => `<button type="button" class="row ${cls}" id="${id}">${orb(ic, color)}<span class="t"><b>${title}</b><small style="white-space:normal">${sub}</small></span></button>`;
   $('#me').innerHTML = `<h1>Profile</h1><div class="card me-card"><span class="avatar">${p.name ? esc([...p.name][0].toUpperCase()) : icon('user')}</span><div><b>${esc(p.name || 'Your profile')}</b><span class="muted num">BMI ${fmt(Math.round(bmi(p) * 10) / 10)}</span></div></div>
     <div class="section-head"><h2>Daily targets</h2></div><div class="card plan"><div class="v num">${r0(t.kcal)} <small>kcal</small></div>${quad(t)}</div>${planNote(t)}
+    <div class="card list after">${line('m-steps', 'steps', 'steps', 'Steps', `Goal ${r0(stepGoal())} a day${state.stepKey?.id ? '. Arriving from your iPhone' : ''}`)}</div>
     <div class="section-head"><h2>Your details</h2></div><div class="card list">${Object.entries(STEPS).map(([k, s]) => `<button type="button" class="row" data-step="${k}">${orb(s.icon, colors[k])}<span class="t"><b>${s.label}</b></span><span class="muted num">${esc(value[k])}</span>${icon('right')}</button>`).join('')}</div>
     <div class="section-head"><h2>App and data</h2></div><div class="card list">${cloud.enabled ? account() : ''}${installed() ? '' : line('m-install', 'phone', 'green', 'Install app', 'Full screen, works offline')}${line('m-out', 'out', 'p', 'Save a backup', 'Download everything as one file')}${line('m-in', 'in', 'f', 'Restore a backup', 'Adds it to what is already here')}${line('m-erase', 'trash', 'b', 'Erase everything', 'Deletes your profile and history', 'red')}${cloud.user() ? line('m-logout', 'back', 'f', 'Log out', 'Your food log stays in your account') : ''}</div>
-    <input type="file" id="m-file" accept=".json,application/json" hidden><p class="note">${cloud.user() ? 'Your food log is saved in your account and on this device, so it also works offline. Log in with the same Google account on any phone or PC to see it there.' : `Your data is saved only in this browser on this device. ${cloud.enabled ? 'Log in to keep it in your account and see it on your other devices.' : 'It does not sync on its own: to move it to another phone or PC, save a backup here and restore it there.'}`} Food values are typical averages and vary by brand and recipe.</p>`;
+    <input type="file" id="m-file" accept=".json,application/json" hidden><p class="note">${cloud.user() ? 'Your food log is saved in your account and on this device, so it also works offline. Log in with the same Google account on any phone or PC to see it there.' : `Your data is saved only in this browser on this device. ${cloud.enabled ? 'Log in to keep it in your account and see it on your other devices.' : 'It does not sync on its own: to move it to another phone or PC, save a backup here and restore it there.'}`} Food values are typical averages and vary by brand and recipe. Packaged foods come from <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a> (ODbL).</p>`;
   $$('[data-step]', $('#me')).forEach(b => { b.onclick = () => editStep(b.dataset.step); });
+  $('#m-steps').onclick = () => stepsSheet();
   if ($('#m-install')) $('#m-install').onclick = install;
   if ($('#m-account')) $('#m-account').onclick = () => { if (cloud.user() && !cloud.user().expired) syncNow(true); else cloud.signIn(); };
   if ($('#m-logout')) $('#m-logout').onclick = logOut;
@@ -692,7 +892,7 @@ function renderMe() {
   $('#m-erase').onclick = () => {
     openSheet('Erase everything?', `<p class="muted">This deletes your profile, your own foods and every day you have logged${cloud.user() ? ', on all your devices' : ' on this device'}. It can’t be undone. Save a backup first if you might want it later.</p><div class="btn-row"><button type="button" class="btn soft" data-no>Cancel</button><button type="button" class="btn danger" data-yes>Erase</button></div>`);
     $('[data-no]', sheet).onclick = closeSheet;
-    $('[data-yes]', sheet).onclick = () => { resetScreen(cloud.user() ? store.wipe(state) : store.erase()); if (cloud.user()) persist(); closeSheet(); startOnboarding(); };
+    $('[data-yes]', sheet).onclick = () => { if (cloud.user() && state.stepKey?.id) cloud.disconnectSteps(state.stepKey.id).catch(() => {}); resetScreen(cloud.user() ? store.wipe(state) : store.erase()); if (cloud.user()) persist(); closeSheet(); startOnboarding(); };
   };
 }
 function editStep(step) {
@@ -716,7 +916,7 @@ async function install() {
 }
 async function backup() {
   const name = `nutrilog-backup-${todayKey()}.json`;
-  const file = new File([JSON.stringify(state, null, 1)], name, { type: 'application/json' });
+  const file = new File([JSON.stringify({ ...state, stepKey: undefined }, null, 1)], name, { type: 'application/json' });
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
   }
@@ -740,21 +940,32 @@ function takeSynced(next) {
   if (!store.save(state)) toast('Could not save. Browser storage is full or turned off.');
   const onboarding = !$('#onboard').hidden;
   if (onboarding !== !state.profile) { if (sheet.open) closeSheet(); if (!signingIn) route(); return; }
-  if (onboarding || sheet.open || document.activeElement?.closest?.('#foods')) return;
+  if (onboarding || sheet.open || document.activeElement?.closest?.('#foods')) { stale = true; return; }
   const y = scrollY; render(); scrollTo(0, y);
 }
 async function syncNow(tell = false) {
   clearTimeout(syncTimer);
   if (!cloud.user() || cloud.user().expired) return;
-  try { await cloud.sync(() => state, takeSynced); syncState = { at: Date.now(), problem: '' }; if (tell) toast('Everything is up to date'); } catch (e) {
+  try { await cloud.sync(() => state, takeSynced); await collectSteps(); syncState = { at: Date.now(), problem: '' }; if (tell) toast('Everything is up to date'); } catch (e) {
     syncState.problem = PROBLEMS[e.code] ? e.code : 'other';
     if (tell) toast(PROBLEMS[syncState.problem]);
   }
   const row = $('#m-account');
   if (row && !$('#me').hidden) { row.outerHTML = account(); $('#m-account').onclick = () => { if (cloud.user() && !cloud.user().expired) syncNow(true); else cloud.signIn(); }; }
 }
+/** Moves step counts sent by the phone into the log, then removes them from the waiting list. */
+async function collectSteps() {
+  const key = state.stepKey?.id;
+  if (!key) return;
+  let rows;
+  try { rows = await cloud.readSteps(key); } catch (e) { if (e.code === 'denied') return; throw e; } // the link was turned off on another device
+  if (!rows.length || state.stepKey?.id !== key) return;
+  const next = structuredClone(state);
+  if (store.addSteps(next, rows.map(r => ({ key: keyOf(new Date(r.at)), n: r.n })))) { takeSynced(next); await cloud.sync(() => state, takeSynced); }
+  await cloud.clearSteps(rows);
+}
 function syncSoon() { if (cloud.user()) { clearTimeout(syncTimer); syncTimer = setTimeout(syncNow, 1200); } }
-function resetScreen(next) { state = next; refreshFoods(); selected = todayKey(); shown = { kcal: 0, p: 0, c: 0, f: 0, b: 0 }; meal.value = ''; picks = {}; }
+function resetScreen(next) { state = next; refreshFoods(); selected = todayKey(); shown = nothing(); meal.value = ''; picks = {}; nudges = {}; }
 async function logOut() {
   toast('Saving your log to your account…');
   await syncNow();
@@ -792,6 +1003,19 @@ async function firstSync() {
 }
 
 /* ---------- start ---------- */
+// The brand list is large, so it loads after the app is on screen.
+const loadBrands = () => loadProducts().then(list => {
+  products = list; refreshFoods();
+  if (screen === 'home' && meal.value && state.profile) renderPreview();
+  const box = $('#fq');
+  if (box) { box.placeholder = `Search ${r0(allFoods.length)} foods and brands`; if (box.value || brand) { if (brand) renderFoods(); else box.dispatchEvent(new Event('input')); } }
+}).catch(() => addEventListener('online', loadBrands, { once: true }));
+setTimeout(loadBrands, 300);
+// On a PC, a soft light follows the pointer across cards.
+if (matchMedia('(hover: hover)').matches) addEventListener('pointermove', e => {
+  const card = e.target.closest?.('.macro, .tile');
+  if (card) { const b = card.getBoundingClientRect(); card.style.setProperty('--mx', `${e.clientX - b.left}px`); card.style.setProperty('--my', `${e.clientY - b.top}px`); }
+}, { passive: true });
 function checkDate() { // a new day starts while the app stays open
   const now = todayKey();
   if (now === knownToday || !state.profile) return;
@@ -815,4 +1039,9 @@ try {
   else if (cloud.user() && !state.profile) await firstSync();
   else { route(); syncNow(); }
 } catch (e) { if (cloud.user()) { route(); toast(e.message); } else showLogin(e.code === 'offline' ? 'Could not reach Google. Check your internet connection and try again.' : e.message); }
-if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  const sw = navigator.serviceWorker, had = sw.controller;
+  // A new version is ready: switch to it straight away unless something is being typed.
+  sw.addEventListener('controllerchange', () => { if (had && !sheet.open && !meal.value && !$('#app').hidden) location.reload(); });
+  sw.register('sw.js', { updateViaCache: 'none' }).then(reg => document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); })).catch(() => {});
+}

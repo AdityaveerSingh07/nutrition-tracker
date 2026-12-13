@@ -121,9 +121,19 @@ export function searchFoods(query, foods, limit = 8) {
       }
       if (s > best) best = s;
     }
-    if (best >= .42) found.push({ food, score: best + (food.custom ? .02 : 0) });
+    if (best >= .42) found.push({ food, score: best + (food.custom ? .02 : food.pack ? -.02 : 0) });
   }
   return found.sort((a, b) => b.score - a.score || a.food.name.length - b.food.name.length).slice(0, limit);
+}
+
+// The list is long and this runs on every key press, so remember recent answers.
+const answers = new WeakMap();
+function lookUp(query, foods) {
+  if (!answers.has(foods)) answers.set(foods, new Map());
+  const known = answers.get(foods);
+  if (known.size > 200) known.clear();
+  if (!known.has(query)) known.set(query, searchFoods(query, foods, 16));
+  return known.get(query);
 }
 
 export const fmt = n => String(Math.round(n * 100) / 100);
@@ -147,14 +157,14 @@ export function parseMeal(text, foods, choices = {}) {
   return splitInput(text).map(seg => {
     const { amount, unit, query } = readSegment(seg);
     if (!query || !/[a-z]/.test(query)) return { query, status: 'incomplete' };
-    const matches = searchFoods(query, foods);
+    const matches = lookUp(query, foods);
     const chosen = Object.hasOwn(choices, query) ? foods.find(f => f.id === choices[query]) : null;
     if (!chosen && !(matches[0]?.score >= .5)) return { query, status: 'unknown' };
     const food = chosen || matches[0].food;
     const { grams, label = '', exact = false } = toGrams(amount, unit, food);
     if (!(grams > 0)) return { query, status: 'incomplete' };
     if (grams > MAX_GRAMS) return { query, status: 'toobig' };
-    const options = [food, ...matches.map(m => m.food).filter(f => f !== food)].slice(0, 6);
+    const options = [food, ...matches.map(m => m.food).filter(f => f !== food)].slice(0, 16);
     return { query, status: 'ok', food, grams, label, exact, sure: !!chosen || matches[0].score >= .85, options, n: scale(food.n, grams) };
   });
 }
