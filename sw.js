@@ -2,15 +2,17 @@
 // file has arrived and matches its fingerprint, so a half-published update can never break the app.
 const FILES = {
   'index.html': '68e811c203d3d0c1',
-  'css/app.css': '94ca615f078d4388',
-  'js/app.js': '0c385bbc15760bbc',
+  'css/app.css': 'ac323ac56a850dae',
+  'js/app.js': 'd67062236a6bc162',
   'js/foods.js': 'b14981039cff3798',
   'js/parser.js': '03f028116413bf23',
-  'js/nutrition.js': '1d945d93dd124703',
-  'js/label.js': 'ed0d407cf91247fc',
-  'js/scan.js': '80784a839d356eb0',
-  'js/store.js': '4f03a9773fd9186d',
-  'js/cloud.js': '46d3a970131b0c39',
+  'js/nutrition.js': '4327fb49291231fd',
+  'js/label.js': '0d90610993bd10cc',
+  'js/ocr.js': 'a079d81045c0d44b',
+  'js/ocr-worker.js': '63650f4b37fcce5e',
+  'js/scan.js': 'c5f6305eb4f75df0',
+  'js/store.js': '294825bba1bef861',
+  'js/cloud.js': '8b857ac5435ecf28',
   'js/motion.js': '3bb54832abef79c5',
   'js/products.js': '90504857c2bf97f0',
   'data/products.json': '003536ab0317f6ed',
@@ -22,7 +24,7 @@ const FILES = {
 };
 const CACHE = 'nutrilog-' + Object.values(FILES).join('').replace(/(..)\w{14}/g, '$1');
 // The label reader is large and never changes, so it is kept separately and only fetched when first used.
-const READER = 'reader-7.0.0';
+const READER = 'reader-paddle5-1';
 const here = new URL('./', location).href;
 
 async function fetchChecked(file) {
@@ -40,7 +42,7 @@ self.addEventListener('install', e => e.waitUntil((async () => {
   await self.skipWaiting();
 })()));
 self.addEventListener('activate', e => e.waitUntil(caches.keys()
-  .then(keys => Promise.all(keys.filter(k => k.startsWith('nutrilog-') && k !== CACHE).map(k => caches.delete(k))))
+  .then(keys => Promise.all(keys.filter(k => (k.startsWith('nutrilog-') && k !== CACHE) || (k.startsWith('reader-') && k !== READER)).map(k => caches.delete(k))))
   .then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
   const { request } = e, url = request.url.split(/[?#]/)[0];

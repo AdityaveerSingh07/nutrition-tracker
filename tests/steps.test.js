@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addSteps, clean, merge, restore, toDocs, fromDoc, wipe, canon } from '../js/store.js';
+import { addSteps, readCount, clean, merge, restore, toDocs, fromDoc, wipe, canon } from '../js/store.js';
 import { stepCounter } from '../js/motion.js';
 
 const day = '2026-12-14';
@@ -48,4 +48,18 @@ test('ignores a still phone, car vibration and a brief shake', () => {
   assert.equal(feed(60, () => noise(.3)), 0);
   assert.equal(feed(60, t => .8 * Math.sin(2 * Math.PI * 14 * t) + noise(.2)), 0);
   assert.equal(feed(10, t => t > 4 && t < 6 ? 6 * Math.sin(2 * Math.PI * 2.5 * t) : 0), 0);
+});
+test('a day keeps its own step target, also through sync', () => {
+  const s = clean({ days: { [day]: { steps: { n: 7000, src: 'typed', m: 5 }, targets: { kcal: 2000, p: 1, c: 1, f: 1, b: 1, steps: 6000, m: 5 } } } });
+  assert.equal(s.days[day].targets.steps, 6000);
+  assert.equal(fromDoc(day, toDocs(merge(s, clean({})))[day]).days[day].targets.steps, 6000);
+  assert.ok(!('steps' in clean({ days: { [day]: { targets: { kcal: 2000, m: 1 } } } }).days[day].targets));
+});
+test('counts sent by an iPhone and by the Android app', () => {
+  const at = new Date(2026, 11, 15, 0, 10).getTime();
+  assert.deepEqual(readCount('6543', at), { key: '2026-12-15', n: 6543 });
+  assert.deepEqual(readCount('6,543.0', at), { key: '2026-12-15', n: 6543 });
+  assert.deepEqual(readCount('9001d20261214', at), { key: '2026-12-14', n: 9001 }); // yesterday's last count, sent after midnight
+  assert.equal(readCount('9001d20200101', at).n, 0);
+  assert.equal(readCount('9 steps', at).n, 9); assert.equal(readCount('abc', at).n, 0);
 });

@@ -2,3 +2,6 @@
 *.gz binary
 *.png binary
 *.woff2 binary
+*.onnx binary
+*.wasm binary
+*.apk binary

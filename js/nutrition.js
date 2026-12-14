@@ -14,7 +14,20 @@ export const GENDER = { male: { label: 'Male' }, female: { label: 'Female' }, ot
 export const cm = p => (p.ft * 12 + p.inch) * 2.54;
 export const bmi = p => p.kg / (cm(p) / 100) ** 2;
 
-/** Daily targets. BMR: Mifflin–St Jeor; "other" uses the midpoint of the male and female constants. */
+export const MIN_KCAL = 1000, MAX_KCAL = 6000;
+
+/**
+ * Splits a person's own calorie target in a fixed order: protein for their body first, then carbs, then fat with
+ * what is left (always 20 to 30% of calories), then fibre.
+ */
+function split(kcal, protein) {
+  const p = Math.round(Math.min(Math.max(protein, kcal * .15 / 4), kcal * .35 / 4));
+  const carbs = Math.min(kcal * .55, kcal * .8 - p * 4);
+  const f = Math.round((kcal - p * 4 - carbs) / 9);
+  return { p, c: Math.round((kcal - p * 4 - f * 9) / 4), f, b: Math.round(kcal / 1000 * 14) };
+}
+
+/** Daily targets. With `kcalGoal` set, the calories are the person's own. BMR: Mifflin–St Jeor; "other" uses the midpoint of the male and female constants. */
 export function targets(p) {
   const bmr = 10 * p.kg + 6.25 * cm(p) - 5 * p.age + { male: 5, female: -161, other: -78 }[p.gender];
   const tdee = bmr * ACTIVITY[p.activity].factor;
@@ -25,9 +38,15 @@ export function targets(p) {
   const kcal = Math.round(Math.max(tdee * goal.factor, floor) / 10) * 10;
   // Protein scales with body weight, capped at the weight for BMI 27 so it stays realistic.
   const refKg = Math.min(p.kg, 27 * (cm(p) / 100) ** 2);
-  const protein = Math.round(Math.min(refKg * (ACTIVITY[p.activity].protein + goal.protein), kcal * .35 / 4));
+  const need = refKg * (ACTIVITY[p.activity].protein + goal.protein);
+  const rest = { bmr: Math.round(bmr), tdee: Math.round(tdee), noDeficit, auto: kcal };
+  if (p.kcalGoal) {
+    const own = p.kcalGoal, fragile = p.age < 18 || bmi(p) < 18.5;
+    return { kcal: own, ...split(own, need), ...rest, manual: true, low: own < floor || (fragile && own < tdee * .95), high: own > tdee * 1.35 };
+  }
+  const protein = Math.round(Math.min(need, kcal * .35 / 4));
   const fat = Math.round(kcal * .27 / 9);
   const carbs = Math.round((kcal - protein * 4 - fat * 9) / 4);
   const fibre = Math.round(kcal / 1000 * 14);
-  return { kcal, p: protein, c: carbs, f: fat, b: fibre, bmr: Math.round(bmr), tdee: Math.round(tdee), noDeficit };
+  return { kcal, p: protein, c: carbs, f: fat, b: fibre, ...rest };
 }

@@ -72,3 +72,19 @@ test('"(g)" read as "(9)", and a column that disagrees with the other', () => {
   assert.equal(readLabel(t('6.8 2.0')).sure, true);
   assert.deepEqual(readLabel(t('8.8 2.0')).fixed, ['p']);
 });
+
+test('a misread heading cannot turn per 100 g numbers into per serving ones', () => {
+  const r = readLabel('Nutrition per serve 35g\nEnergy(kcal)  398  139.3\nProtein(g)  17.8  6.2\nCarbohydrate(g)  65.1  22.8\nTotal Fat(g)  7.4  2.6\nDietary Fibre(g)  14.1  4.9');
+  assert.deepEqual([r.per, r.n.kcal, r.n.p], [100, 398, 17.8]);
+  assert.equal(r.sure, false);
+});
+
+test('per serve before per 100 g, with the serving size above', () => {
+  const r = readLabel('Serving Size: 32g  Per Serve  Per 100g\nEnergy (Kcal)  200  625\nProtein (g)  8  26\nTotal Carbohydrate (g)  6  19\nDietary fiber (g)  2  5\nTotal Fat (g)  16  50');
+  assert.deepEqual([r.per, r.n], [100, { kcal: 625, p: 26, c: 19, f: 50, b: 5 }]);
+});
+
+test('impossible amounts are never reported as certain', () => {
+  const r = readLabel('Nutrition per 100 g\nEnergy kcal 610\nProtein 35\nCarbohydrate 48\nTotal fat 30\nFibre 2'), out = combine([r, r]);
+  assert.equal(out.sure, false);
+});

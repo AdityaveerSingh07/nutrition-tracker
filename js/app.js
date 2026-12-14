@@ -1,7 +1,7 @@
 import { FOODS, CAT_EMOJI } from './foods.js';
 import { addsUp } from './label.js';
 import { parseMeal, searchFoods, scale, fmt, norm, MAX_GRAMS } from './parser.js';
-import { targets, ACTIVITY, GOAL, GENDER, bmi } from './nutrition.js';
+import { targets, ACTIVITY, GOAL, GENDER, bmi, MIN_KCAL, MAX_KCAL } from './nutrition.js';
 import * as store from './store.js';
 import * as cloud from './cloud.js';
 import * as motion from './motion.js';
@@ -23,7 +23,7 @@ const dayName = key => key === todayKey() ? 'Today' : key === shift(todayKey(), 
 const ICONS = {
   scan: '<path d="M4 8V6.500A2.500 2.500 0 0 1 6.500 4H8M16 4h1.500A2.500 2.500 0 0 1 20 6.500V8M20 16v1.500a2.500 2.500 0 0 1-2.500 2.500H16M8 20H6.500A2.500 2.500 0 0 1 4 17.500V16M8 9h8M8 12h8M8 15h5"/>',
   steps: '<path d="M8.500 3.500c2 0 3 2 3 4.500 0 2-.8 3-1 4.500H6.700C6.500 10.500 5.500 9.500 5.500 7.500c0-2.300 1.200-4 3-4zM6.900 15.500h3.500c0 2-.5 3-1.800 3s-1.700-1.200-1.700-3zM16 7.500c1.800 0 3 1.700 3 4 0 2-1 3-1.200 5H14c-.2-1.500-1-2.500-1-4.500 0-2.500 1-4.500 3-4.500zM14.100 19.500h3.500c0 1.500-.4 2.300-1.700 2.300s-1.800-.9-1.800-2.300z"/>',
-  minus: '<path d="M5 12h14"/>', copy: '<rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+  minus: '<path d="M5 12h14"/>', edit: '<path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/>', camera: '<path d="M4 8h3.500L9 5.500h6L16.500 8H20v11H4z"/><circle cx="12" cy="13" r="3.500"/>', image: '<rect x="3.500" y="4.500" width="17" height="15" rx="3"/><path d="m4 17 5-5 4 4 3-3 4 4"/><circle cx="15.500" cy="9" r="1.200"/>', copy: '<rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
   home: '<path d="M3 10.5 12 3l9 7.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 14v3"/>',
   book: '<path d="M12 6.5C10 5 7 4.500 3.500 4.500v13.500c3.500 0 6.500.5 8.500 2 2-1.500 5-2 8.500-2V4.500C17 4.500 14 5 12 6.500zM12 6.500V20"/>',
   wand: '<path d="m4 20 10.500-10.500M12.500 7.500l4 4M17 3v4M15 5h4M20 12v3M18.500 13.500h3M8 3v3M6.500 4.500h3"/>',
@@ -71,9 +71,17 @@ function removeEntries(key, ids) {
   day.entries = day.entries.filter(e => !ids.includes(e.id));
   persist();
 }
-function setTargets(day) { const { kcal, p, c, f, b } = myTargets(); day.targets = { kcal, p, c, f, b, m: store.stamp(day.targets?.m) }; }
+function setTargets(day) { const { kcal, p, c, f, b } = myTargets(); day.targets = { kcal, p, c, f, b, steps: stepGoal(), m: store.stamp(day.targets?.m) }; }
 const stepsOf = key => state.days[key]?.steps?.n || 0;
 const stepGoal = () => state.profile.stepGoal || 8000;
+/** The step target a day had. Like the food targets, it is saved with the day and later changes leave it alone. */
+const stepGoalFor = key => key !== todayKey() && dayOf(key).targets?.steps || stepGoal();
+function keepStepTarget(day, key) { if (key === todayKey() || !day.targets) setTargets(day); else if (!day.targets.steps) day.targets = { ...day.targets, steps: stepGoal(), m: store.stamp(day.targets.m) }; }
+function setStepGoal(goal) {
+  // Days from before targets were saved get the goal they were shown with, so changing it only affects today onwards.
+  for (const [key, day] of Object.entries(state.days)) if (key < todayKey() && (day.steps || day.targets)) keepStepTarget(day, key);
+  saveProfile({ ...state.profile, stepGoal: goal });
+}
 const eat = list => list.length && navigator.vibrate?.(8);
 
 function addEntries(list, key = selected) {
@@ -213,13 +221,13 @@ function renderStep() {
   if (step === 'plan') {
     const t = targets(draft);
     body = `${orb('check', 'green', 'big')}<h1 tabindex="-1">${draft.name ? `${esc(draft.name)}, your` : 'Your'} daily plan</h1><p class="sub">Based on your age, height, weight, activity and goal</p>
-      <div class="card plan"><div class="v num">${r0(t.kcal)} <small>kcal</small></div>${quad(t)}</div>${planNote(t)}`;
+      <div class="card plan"><div class="v num">${r0(t.kcal)} <small>kcal</small></div>${quad(t)}<button type="button" class="link" id="own-kcal">Set my own calories</button></div>${planNote(t)}`;
   } else body = `${orb(STEPS[step].icon, 'green', 'big')}<h1 tabindex="-1">${STEPS[step].title}</h1><p class="sub">${STEPS[step].sub}</p>${stepBody(step, draft)}`;
   el.innerHTML = `${top}<form class="ob-body">${body}</form><div class="ob-foot"><button type="button" class="btn" id="ob-next">${icon('wand')}${step === 'plan' ? 'Start tracking' : 'Continue'}</button></div>`;
   requestAnimationFrame(() => { const bar = $('.track i', el); if (bar) bar.style.width = `${(stepIndex + 1) / ORDER.length * 100}%`; });
   const next = $('#ob-next');
   const check = () => { next.disabled = step in CHOICES && !draft[step]; };
-  if (step !== 'plan') bindStep(el, step, draft, check);
+  if (step !== 'plan') bindStep(el, step, draft, check); else $('#own-kcal').onclick = () => calorieSheet(draft, next => { draft = next; renderStep(); });
   check();
   const advance = () => {
     if (next.disabled) return;
@@ -231,7 +239,44 @@ function renderStep() {
   scrollTo(0, 0);
   if (stepIndex) $('h1', el).focus({ preventScroll: true });
 }
-const planNote = t => `<p class="note">${t.noDeficit ? 'We kept your calories at maintenance: cutting calories isn’t suggested under 18 or when underweight. ' : ''}This is a general estimate, not medical advice. If you are pregnant or have a health condition, follow your doctor’s guidance.</p>`;
+const planNote = t => `<p class="note">${t.noDeficit && !t.manual ? 'We kept your calories at maintenance: cutting calories isn’t suggested under 18 or when underweight. ' : ''}This is a general estimate, not medical advice. If you are pregnant or have a health condition, follow your doctor’s guidance.</p>`;
+
+/** Lets a person choose their own calories and shows the protein, carbs, fat and fibre that follow from it. */
+function calorieSheet(p, save) {
+  const auto = targets({ ...p, kcalGoal: 0 }), WHY = { p: 'First, for your weight and activity', c: 'Next, your main source of energy', f: 'The calories that are left', b: '14 g for every 1,000 kcal' };
+  openSheet('Daily calories', `<form><label class="amount"><input id="k" inputmode="numeric" autocomplete="off" maxlength="5" aria-label="Calories a day" value="${targets(p).kcal}"><span>kcal</span></label>
+    <div class="wrap"><button type="button" class="chip num" data-by="-100">− 100</button><button type="button" class="chip num" data-by="100">+ 100</button><button type="button" class="chip num" id="k-auto">Suggested ${r0(auto.kcal)}</button></div>
+    <div id="k-live" aria-live="polite"></div><div class="btn-row"><button class="btn" id="k-ok">Save</button></div></form>`);
+  const input = $('#k', sheet);
+  let kcal = 0, own = !!p.kcalGoal;
+  const live = () => {
+    kcal = Number(input.value.replace(/[,\s]/g, '')) || 0;
+    const ok = kcal >= MIN_KCAL && kcal <= MAX_KCAL, t = own || kcal !== auto.kcal ? targets({ ...p, kcalGoal: Math.round(kcal) || 1 }) : auto;
+    $('#k-ok', sheet).disabled = !ok;
+    $('#k-auto', sheet).setAttribute('aria-pressed', String(!own && kcal === auto.kcal));
+    $('#k-live', sheet).innerHTML = !ok ? `<p class="hint" style="text-align:center">Enter between ${r0(MIN_KCAL)} and ${r0(MAX_KCAL)} kcal</p>`
+      : `<ol class="split">${NUTRIENTS.map(([k, l]) => `<li style="--o:var(--${k})"><span class="t"><b>${l}</b><small>${WHY[k]}</small></span><span class="end num"><b>${r0(t[k])} g</b>${k === 'b' ? '' : `<small>${Math.round(t[k] * (k === 'f' ? 9 : 4) / t.kcal * 100)}% of kcal</small>`}</span></li>`).join('')}</ol>
+        ${t.low ? '<p class="note alert">This is lower than is usually advised for you. Talk to a doctor or dietitian before eating this little.</p>' : t.high ? `<p class="note">This is well above the ${r0(t.tdee)} kcal you are likely to burn in a day.</p>` : ''}`;
+  };
+  input.oninput = () => { own = true; live(); };
+  input.onfocus = () => input.select();
+  $$('[data-by]', sheet).forEach(b => { b.onclick = () => { own = true; input.value = Math.min(MAX_KCAL, Math.max(MIN_KCAL, Math.round(kcal / 10) * 10 + +b.dataset.by)); live(); }; });
+  $('#k-auto', sheet).onclick = () => { own = false; input.value = auto.kcal; live(); };
+  $('form', sheet).onsubmit = e => {
+    e.preventDefault();
+    if (!(kcal >= MIN_KCAL && kcal <= MAX_KCAL)) return;
+    const { kcalGoal, ...rest } = p;
+    closeSheet(); save(own ? { ...rest, kcalGoal: Math.round(kcal) } : rest);
+  };
+  live();
+}
+const editCalories = () => calorieSheet(state.profile, next => { saveProfile(next); render(); toast(next.kcalGoal ? 'Saved. Your targets follow your calories' : 'Using the suggested calories'); });
+function saveProfile(next) {
+  state.profile = { ...next, m: store.stamp(state.profile?.m) };
+  const day = state.days[todayKey()];
+  if (day) setTargets(day);
+  persist();
+}
 
 /* ---------- navigation ---------- */
 const setTheme = c => $('meta[name=theme-color]').setAttribute('content', c);
@@ -273,7 +318,7 @@ function renderHero() {
   const hour = new Date().getHours();
   const name = state.profile.name;
   const hello = hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
-  const today = todayKey(), goal = stepGoal();
+  const today = todayKey(), goal = stepGoalFor(selected);
   // Whole weeks ending today, one week per page, so no day is ever cut off.
   const age = k => Math.round((dateOf(today) - dateOf(k)) / 864e5);
   const first = Object.keys(state.days).filter(k => state.days[k].entries.length && k <= today).sort()[0] || today;
@@ -290,7 +335,7 @@ function renderHero() {
     <div class="hero-main"><div><p class="eaten-label">${selected === today ? 'Today’s calories' : 'Calories · ' + dayName(selected)}</p>
       <div class="eaten"><span data-count="kcal">${r0(shown.kcal)}</span><small>kcal</small></div></div>
       <button type="button" class="step-ring" id="to-steps" aria-label="Steps: ${r0(got.steps)} of ${r0(goal)}. Open steps">${ring(shown.steps / goal * 100, `data-ring="${got.steps / goal * 100}"`)}<span class="num">${icon('steps')}<b data-count="steps">${r0(shown.steps)}</b><small>${got.steps >= goal ? 'Goal met' : 'steps'}</small></span></button></div>
-    <div class="left-row num"><span>${left >= 0 ? 'Calories left' : 'Over target by'}</span><span>${r0(Math.abs(left))} of ${r0(t.kcal)}</span></div>
+    <div class="left-row num"><span>${left >= 0 ? 'Calories left' : 'Over target by'}</span>${selected === today ? `<button type="button" id="to-kcal" aria-label="${r0(Math.abs(left))} of ${r0(t.kcal)} kcal. Change daily calories">${r0(Math.abs(left))} of ${r0(t.kcal)}${icon('edit')}</button>` : `<span>${r0(Math.abs(left))} of ${r0(t.kcal)}</span>`}</div>
     <div class="bar ${left < 0 ? 'over' : ''}"><div><i data-w="${pct(got.kcal / t.kcal * 100)}" style="width:${pct(shown.kcal / t.kcal * 100)}%"></i></div></div>`;
   $('#macros').innerHTML = NUTRIENTS.map(([k, l]) => {
     const rest = Math.round(t[k]) - Math.round(got[k]);
@@ -300,6 +345,7 @@ function renderHero() {
 
   $('#to-me').onclick = () => go('me');
   $('#to-steps').onclick = () => stepsSheet();
+  if ($('#to-kcal')) $('#to-kcal').onclick = editCalories;
   $$('#macros [data-k]').forEach(b => { b.onclick = () => nutrientSheet(b.dataset.k); });
   const date = $('#date');
   date.onclick = () => { try { date.showPicker?.(); } catch { /* the native control opens itself */ } };
@@ -478,6 +524,7 @@ function foodSheet({ food, entry, key = selected }) {
   openSheet((food || entry).name, `<form><label class="amount"><input id="g" inputmode="decimal" autocomplete="off" aria-label="Amount in grams" value="${fmt(grams)}"><span>g</span></label>
     <div class="wrap">${Object.entries(units).filter(([u]) => u !== 'ml').slice(0, 4).map(([u, g]) => `<button type="button" class="chip" data-u="${u}" data-g="${g}">1 ${u} · ${fmt(g)} g</button>`).join('')}${units.g ? '' : '<button type="button" class="chip" data-g="100">100 g</button>'}</div>
     <div id="live" aria-live="polite"></div>
+    ${!entry && state.custom.some(f => f.id === food.id) ? `<div class="wrap"><button type="button" class="chip" id="my-edit">${icon('edit')}Edit food</button><button type="button" class="chip red" id="my-del">${icon('trash')}Remove from My foods</button></div>` : ''}
     <div class="btn-row">${entry ? `<button type="button" class="btn danger" id="del">${icon('trash')}Delete</button>` : ''}<button class="btn" id="ok">${entry ? 'Save' : `Add to ${key === todayKey() ? 'today' : esc(dayName(key))}`}</button></div></form>`);
   const input = $('#g', sheet);
   const live = () => {
@@ -501,6 +548,10 @@ function foodSheet({ food, entry, key = selected }) {
       delete day.gone[entry.id];
       persist(); render(); toast('Updated'); } else commit([makeEntry(food, grams, label)]);
   };
+  if ($('#my-edit', sheet)) {
+    $('#my-edit', sheet).onclick = () => customSheet(state.custom.find(f => f.id === food.id) || food);
+    $('#my-del', sheet).onclick = () => { closeSheet(); removeFood(food); };
+  }
   if (entry) $('#del', sheet).onclick = () => {
     removeEntries(key, [entry.id]); closeSheet(); render();
     toast(`Deleted ${entry.name}`, 'Undo', () => {
@@ -539,9 +590,23 @@ function customSheet(food, query = '') {
     if (bad) { const p = $('.err', sheet); p.textContent = bad; p.hidden = false; return; }
     n.kcal ??= Math.round(n.p * 4 + Math.max(0, n.c - n.b) * 4 + n.b * 2 + n.f * 9);
     saveCustom({ id: food?.id || 'my-' + store.uid(), name, cat: 'custom', custom: true, aliases: [], n, units: { ...(piece ? { piece } : {}), ...(food?.units?.serving ? { serving: food.units.serving } : {}) } }, query);
-    closeSheet(); render(); toast(`${name} saved`);
+    closeSheet();
+    if (screen === 'foods' && !food) { foodQuery = brand = ''; } // so the new food is in view, at the top of My foods
+    render();
+    const saved = state.custom[0];
+    if (food || screen === 'home') toast(`${name} saved`); else toast(`${name} saved to My foods`, 'Eat it now', () => foodSheet({ food: saved }));
   };
-  if (food) $('#del', sheet).onclick = () => { state.custom = state.custom.filter(f => f.id !== food.id); state.customGone[food.id] = store.stamp(food.m); refreshFoods(); persist(); closeSheet(); render(); toast(`Deleted ${food.name}`, 'Undo', () => { saveCustom(food); render(); }); };
+  if (food) $('#del', sheet).onclick = () => { closeSheet(); removeFood(food); };
+}
+/** Takes a food out of My foods. Days it was logged on keep their entries. */
+function removeFood(food) {
+  const at = state.custom.findIndex(f => f.id === food.id);
+  if (at < 0) return;
+  const [gone] = state.custom.splice(at, 1);
+  state.customGone[food.id] = store.stamp(gone.m);
+  for (const q of Object.keys(picks)) if (picks[q] === food.id) delete picks[q];
+  refreshFoods(); persist(); render();
+  toast(`Removed ${food.name}`, 'Undo', () => { saveCustom(gone); render(); });
 }
 
 function onlineSheet(query = '') {
@@ -590,14 +655,20 @@ function onlineSheet(query = '') {
 const photo = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', hidden: true, id: 'label-photo' });
 document.body.append(photo);
 let photoUrl = '', scanning = 0;
-const pickLabel = () => { photo.value = ''; photo.click(); };
+const openPicker = camera => { photo.value = ''; if (camera) photo.setAttribute('capture', 'environment'); else photo.removeAttribute('capture'); photo.click(); };
+/** Newer Android phones only offer the gallery for a plain photo picker, so phones get a choice. */
+function pickLabel() {
+  if (!matchMedia('(pointer: coarse)').matches) return openPicker(false);
+  openSheet('Scan a nutrition label', `<div class="list boxed">${[['camera', 'Take a photo', 'Fill the picture with the nutrition table'], ['image', 'Choose a photo', 'From your gallery or files']].map(([k, title, sub]) => `<button type="button" class="row" data-from="${k}">${orb(k, 'green')}<span class="t"><b>${title}</b><small style="white-space:normal">${sub}</small></span>${icon('right')}</button>`).join('')}</div><p class="note">Blurred, dark, tilted and upside-down photos usually work too. You can check every value before it is added.</p>`);
+  $$('[data-from]', sheet).forEach(b => { b.onclick = () => openPicker(b.dataset.from === 'camera'); });
+}
 photo.onchange = () => { if (photo.files[0]) scanSheet(photo.files[0]); };
 
 async function scanSheet(file) {
   const mine = ++scanning;
   URL.revokeObjectURL(photoUrl);
   photoUrl = URL.createObjectURL(file);
-  openSheet('Reading the label', `<div class="scan"><img alt="Your label photo"><i></i></div><div class="thin scan-bar"><i style="width:2%"></i></div><p class="note" role="status">The photo is read on this device and isn’t uploaded. The first scan takes longer because the reader has to download (about 6 MB).</p>`);
+  openSheet('Reading the label', `<div class="scan"><img alt="Your label photo"><i></i></div><div class="thin scan-bar"><i style="width:2%"></i></div><p class="note" role="status">The photo is read on this device and isn’t uploaded. The first scan takes longer because the reader has to download (about 16 MB, once).</p>`);
   const img = $('.scan img', sheet), here = () => mine === scanning && sheet.open && img.isConnected;
   img.src = photoUrl;
   const fail = (title, text) => {
@@ -619,8 +690,8 @@ async function scanSheet(file) {
 /** Shows what was read so it can be corrected. Comes first whenever the reading is doubtful. */
 function checkLabel(r) {
   let per = r.per || 100;
-  const missing = ['kcal', 'p', 'c', 'f', 'b'].some(k => r.n[k] === null);
-  const field = ([k, label]) => `<label>${label} (${unitOf(k)})<input class="input num ${!r.typed && (r.n[k] === null || r.doubt?.includes(k)) ? 'ask' : ''}" name="${k}" inputmode="decimal" autocomplete="off" placeholder="${k === 'b' ? '0' : 'Not found'}" value="${r.n[k] === null ? '' : fmt(r.n[k])}"></label>`;
+  const missing = ['kcal', 'p', 'c', 'f', 'b'].some(k => r.n[k] === null && !(k === 'b' && r.noFibre));
+  const field = ([k, label]) => `<label>${label} (${unitOf(k)})<input class="input num ${!r.typed && !(k === 'b' && r.noFibre) && (r.n[k] === null || r.doubt?.includes(k)) ? 'ask' : ''}" name="${k}" inputmode="decimal" autocomplete="off" placeholder="${k === 'b' ? '0' : 'Not found'}" value="${r.n[k] === null ? '' : fmt(r.n[k])}"></label>`;
   openSheet('Check the label', `${r.typed ? '' : `<div class="scan small"><img src="${photoUrl}" alt="Your label photo"></div>`}<form><p class="muted" style="font-size:14px">${r.typed ? 'Copy the values from the pack.' : r.sure ? 'Change anything that doesn’t match the pack.' : missing ? 'Some values couldn’t be read. Fill in the highlighted ones from the pack.' : 'Please compare the highlighted values with the pack. They may have been misread.'}</p>
     <div class="seg" role="radiogroup" aria-label="Values are for"><button type="button" role="radio" data-per="100">Per 100 ${r.unit}</button><button type="button" role="radio" data-per="serving">Per serving</button></div>
     <div class="grid2"><label class="wide" id="serv">One serving (${r.unit})<input class="input num" name="serving" inputmode="decimal" autocomplete="off" placeholder="e.g. 30" value="${r.serving ? fmt(r.serving) : ''}"></label>${ALL.map(field).join('')}</div>
@@ -647,19 +718,20 @@ function checkLabel(r) {
     // Some foods are genuine exceptions (sweeteners, alcohol), so this warns once and then lets it through.
     const now = JSON.stringify([n, per, serving]);
     if (!addsUp(n) && warned !== now) { warned = now; return say('The calories don’t match the protein, carbs and fat. Check the numbers, or tap Next again if they match the pack.'); }
-    labelAmount({ ...r, n, per, serving: serving || null, doubt: [], sure: true });
+    labelAmount({ ...r, n, per, serving: serving || null, doubt: [], sure: true, noFibre: r.noFibre && !n.b });
   };
 }
 
 /** Asks how much will be eaten, then shows the result. */
 function labelAmount(r) {
+  r = { ...r, n: { ...r.n, b: r.n.b ?? 0 } };
   const key = selected, size = r.per === 100 ? 100 : r.serving, per100 = scale(r.n, 1e4 / size), u = r.unit;
   let grams = 0, label = '';
   openSheet('How much will you have?', `<form><label class="amount"><input id="g" inputmode="decimal" autocomplete="off" aria-label="Amount in ${u === 'ml' ? 'millilitres' : 'grams'}" placeholder="0"><span>${u}</span></label>
     <div class="wrap">${r.serving ? [1, 2].map(x => `<button type="button" class="chip" data-g="${r.serving * x}" data-l="${x} serving${x > 1 ? 's' : ''}">${x} serving${x > 1 ? 's' : ''} · ${fmt(r.serving * x)} ${u}</button>`).join('') : `<button type="button" class="chip" data-g="50">50 ${u}</button>`}<button type="button" class="chip" data-g="100">100 ${u}</button></div>
     <div id="live" aria-live="polite"></div>
     <label class="name">Food name (optional)<input class="input" name="name" maxlength="60" autocomplete="off" placeholder="Name it to find it again later"></label>
-    <div class="from"><p class="num"><b>On the label, per ${fmt(size)} ${u}</b><br>${r0(r.n.kcal)} kcal · Protein ${r1(r.n.p)} · Carbs ${r1(r.n.c)} · Fat ${r1(r.n.f)} · Fibre ${r1(r.n.b)} g</p><button type="button" class="link" id="fix">Change</button></div>
+    <div class="from"><p class="num"><b>On the label, per ${fmt(size)} ${u}</b><br>${r0(r.n.kcal)} kcal · Protein ${r1(r.n.p)} · Carbs ${r1(r.n.c)} · Fat ${r1(r.n.f)} · Fibre ${r1(r.n.b)} g${r.noFibre ? '<br>No fibre was found on this label, so it counts as 0.' : ''}</p><button type="button" class="link" id="fix">Change</button></div>
     <div class="btn-row"><button class="btn" id="ok">Add to ${key === todayKey() ? 'today' : esc(dayName(key))}</button></div></form>`);
   const input = $('#g', sheet), form = $('form', sheet);
   const live = () => {
@@ -688,6 +760,7 @@ const lastSent = () => Object.keys(state.days).filter(k => state.days[k].steps?.
 function saveSteps(key, n, src) {
   const day = state.days[key] ||= store.emptyDay(), before = day.steps?.n || 0;
   day.steps = { n: Math.round(n), src, m: store.stamp(day.steps?.m) };
+  keepStepTarget(day, key);
   persist();
   if (before < stepGoal() && n >= stepGoal() && key === todayKey()) toast('Step goal reached 🎉');
 }
@@ -712,19 +785,19 @@ async function toggleWalk() {
 }
 function stepsSheet() {
   if (motion.counting()) flushSteps();
-  const key = selected, n = stepsOf(key), goal = stepGoal(), p = state.profile, isToday = key === todayKey(), on = isToday && motion.counting();
+  const key = selected, n = stepsOf(key), goal = stepGoalFor(key), p = state.profile, isToday = key === todayKey(), on = isToday && motion.counting();
   const km = n * (p.ft * 12 + p.inch) * .0254 * .414 / 1000, linked = !!state.stepKey?.id, last = lastSent();
   const row = (id, ic, title, sub) => `<button type="button" class="row" id="${id}">${orb(ic, 'steps')}<span class="t"><b>${title}</b><small style="white-space:normal">${sub}</small></span>${icon('right')}</button>`;
   openSheet(isToday ? 'Steps' : `Steps · ${dayName(key)}`, `<div class="detail" style="--o:var(--steps)"><div class="detail-ring num">${ring(n / goal * 100)}<span><b id="live-steps">${r0(n)}</b><small>of ${r0(goal)}</small></span></div>
     <p class="muted num" style="text-align:center">${on ? 'Counting. Keep NutriLog open while you walk' : n ? `About ${r1(km)} km and ${r0(km * p.kg * .5)} kcal` : 'No steps yet'}</p>
     <h3>Last 7 days</h3>${weekBars(stepsOf, goal, 'steps', 'steps')}
-    <div class="list boxed after">${cloud.user() ? row('s-auto', linked ? 'check' : 'phone', linked ? 'Automatic from iPhone' : 'Set up automatic steps', linked ? (last ? `On. Last day received: ${dayName(last)}` : 'Waiting for the first count') : 'Your iPhone sends its steps here by itself') : ''}${motion.canCount() && !linked && isToday ? row('s-walk', on ? 'x' : 'run', on ? 'Stop counting' : 'Count a walk now', on ? 'Your steps so far are saved' : 'Works while NutriLog is open on your screen') : ''}</div>
+    <div class="list boxed after">${cloud.user() ? row('s-auto', linked ? 'check' : 'phone', linked ? 'Automatic steps' : 'Set up automatic steps', linked ? (last ? `On. Last day received: ${dayName(last)}` : 'Waiting for the first count. Tap to finish setting up') : 'Your Android phone or iPhone sends its steps here by itself') : ''}${motion.canCount() && !linked && isToday ? row('s-walk', on ? 'x' : 'run', on ? 'Stop counting' : 'Count a walk now', on ? 'Your steps so far are saved' : 'Works while NutriLog is open on your screen') : ''}</div>
     <form class="inline"><label>Type the steps<input class="input num" name="steps" inputmode="numeric" autocomplete="off" placeholder="e.g. 6500" value="${n || ''}"></label><button class="btn">Save</button></form>
-    <h3>Daily goal</h3><div class="wrap" style="justify-content:flex-start">${[5000, 8000, 10000, 12000].map(g => `<button type="button" class="chip num" data-goal="${g}" aria-pressed="${g === goal}">${r0(g)}</button>`).join('')}</div>
+    ${isToday ? `<h3>Daily target</h3><div class="wrap" style="justify-content:flex-start">${[...new Set([5000, 8000, 10000, 12000, goal])].sort((a, b) => a - b).map(g => `<button type="button" class="chip num" data-goal="${g}" aria-pressed="${g === goal}">${r0(g)}</button>`).join('')}</div><p class="note">A new target counts from today. Earlier days keep the target they had.</p>` : `<p class="note num">The target on this day was ${r0(goal)} steps. Change your target from today’s steps.</p>`}
     <p class="note">Your calorie target already includes your activity level, so steps don’t add extra calories to eat.${motion.canCount() ? '' : ' A PC has no step sensor. Steps from your phone show up here.'}</p></div>`);
   if ($('#s-auto')) $('#s-auto').onclick = stepSetup;
   if ($('#s-walk')) $('#s-walk').onclick = toggleWalk;
-  $$('[data-goal]', sheet).forEach(b => { b.onclick = () => { state.profile = { ...state.profile, stepGoal: +b.dataset.goal, m: store.stamp(state.profile.m) }; persist(); stepsSheet(); stale = true; }; });
+  $$('[data-goal]', sheet).forEach(b => { b.onclick = () => { setStepGoal(+b.dataset.goal); stepsSheet(); stale = true; }; });
   $('form', sheet).onsubmit = e => {
     e.preventDefault();
     const text = e.target.elements.steps.value.replace(/[,\s]/g, ''), v = Number(text || NaN);
@@ -732,6 +805,7 @@ function stepsSheet() {
     stale = true; closeSheet(); saveSteps(key, v, 'typed');
   };
 }
+const isIPhone = () => /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), isAndroid = () => /Android/.test(navigator.userAgent);
 async function stepSetup() {
   if (!state.stepKey?.id) {
     const b = $('#s-auto');
@@ -742,9 +816,8 @@ async function stepSetup() {
       return;
     }
   }
-  const link = cloud.stepLink(state.stepKey.id);
-  openSheet('Automatic steps', `<p class="muted">Do this once on your iPhone, in Apple’s <b>Shortcuts</b> app. It takes about 3 minutes.</p>
-    <div class="status num" id="s-status" role="status"></div>
+  const link = cloud.stepLink(state.stepKey.id), phone = isIPhone() ? 'iphone' : isAndroid() ? 'android' : '';
+  const IPHONE = `<p class="muted">Do this once on your iPhone, in Apple’s <b>Shortcuts</b> app. It takes about 3 minutes.</p>
     <h3>1. Copy your private link</h3><div class="copy"><input class="input" id="s-link" readonly aria-label="Your private link" value="${esc(link)}"><button type="button" class="btn" id="s-copy">${icon('copy')}Copy</button></div>
     <p class="note">Keep it to yourself. Anyone who has it could add steps to your log, but can’t see anything in it.</p>
     <h3>2. Make the shortcut</h3><ol class="how">
@@ -758,18 +831,37 @@ async function stepSetup() {
       <li>In Shortcuts, open <b>Automation</b>, tap <b>+</b>, then <b>App</b>.</li>
       <li>Choose an app you open many times a day, such as WhatsApp. Pick <b>Is Opened</b> and <b>Run Immediately</b>.</li>
       <li>Choose <b>Send steps</b>. From then on, every time you open that app your steps update here and on your PC.</li></ol>
-    <p class="note">An iPhone keeps Health closed while it is locked, so steps are sent when you open the app you chose. If you wear an Apple Watch, add one more filter in part 2, <b>Source</b> is your watch, or steps may count twice.</p>
+    <p class="note">An iPhone keeps Health closed while it is locked, so steps are sent when you open the app you chose. If you wear an Apple Watch, add one more filter in part 2, <b>Source</b> is your watch, or steps may count twice.</p>`;
+  const ANDROID = `<p class="muted">Do this once on your Android phone (Android 10 or newer). A small free helper app, <b>NutriLog Steps</b>, reads your step count and sends it here about every 15 minutes.</p>
+    ${phone === 'android' ? '' : '<p class="note alert">Open NutriLog on your Android phone, log in with the same account and come back to this page there. The buttons below only work on the phone.</p>'}
+    <h3>1. Install the helper</h3><a class="btn" href="android/nutrilog-steps.apk" download="nutrilog-steps.apk">${icon('in')}Download NutriLog Steps</a>
+    <ol class="how"><li>If Chrome asks, choose <b>Download anyway</b>, then open the file.</li><li>If your phone asks, allow Chrome to install apps, go back and tap <b>Install</b>. The warning appears because the app comes from this site and not from the Play Store.</li></ol>
+    <h3>2. Connect it</h3>${phone === 'android' ? `<a class="btn" id="s-connect" href="intent://link?k=${state.stepKey.id}#Intent;scheme=nutrilog;package=io.github.adityaveersingh07.nutrilogsteps;end">${icon('phone')}Connect this phone</a>` : `<button type="button" class="btn" disabled>${icon('phone')}Connect this phone</button>`}
+    <ol class="how"><li>Tap <b>Connect</b>, then allow <b>Steps</b> and <b>background access</b>, and then <b>Physical activity</b>.</li><li>Come back here. The box above turns green once you have taken a few steps.</li></ol>
+    <h3>3. Keep it running</h3><p class="muted"><b>Xiaomi, Redmi and POCO</b> phones stop apps in the background. In NutriLog Steps, use the two buttons under <b>Keep it running</b>:</p>
+    <ol class="how"><li>Turn on <b>Autostart</b> for NutriLog Steps.</li><li>Under <b>Battery saver</b>, choose <b>No restrictions</b>.</li></ol>
+    <p class="note">On Android 14 and newer the count comes from Health Connect, so a watch or band that shares its steps there is included and nothing is counted twice.</p>`;
+  const body = () => which === 'android' ? ANDROID : IPHONE;
+  let which = phone || 'android';
+  openSheet('Automatic steps', `<div class="seg" role="radiogroup" aria-label="Your phone">${[['android', 'Android'], ['iphone', 'iPhone']].map(([k, l]) => `<button type="button" role="radio" data-os="${k}">${l}</button>`).join('')}</div>
+    <div class="status num" id="s-status" role="status"></div><div id="s-how"></div>
     <div class="btn-row"><button type="button" class="btn danger" id="s-off">Turn off</button><button type="button" class="btn" data-done>Done</button></div>`);
+  const fill = () => {
+    $$('[data-os]', sheet).forEach(b => b.setAttribute('aria-checked', String(b.dataset.os === which)));
+    $('#s-how').innerHTML = body();
+    if ($('#s-copy')) $('#s-copy').onclick = async () => { try { await navigator.clipboard.writeText(link); toast('Link copied'); } catch { $('#s-link').select(); toast('Press and hold the link to copy it'); } };
+  };
+  $$('[data-os]', sheet).forEach(b => { b.onclick = () => { which = b.dataset.os; fill(); }; });
+  fill();
   const show = () => {
     const el = $('#s-status'), last = lastSent();
     if (!el) return;
     el.classList.toggle('ok', !!last);
-    el.innerHTML = last ? `${icon('check')}<span>Working. ${dayName(last)}: ${r0(stepsOf(last))} steps</span>` : '<div class="spin"></div><span>Waiting for the first count from your iPhone</span>';
+    el.innerHTML = last ? `${icon('check')}<span>Working. ${dayName(last)}: ${r0(stepsOf(last))} steps</span>` : '<div class="spin"></div><span>Waiting for the first count from your phone</span>';
   };
   show();
   const poll = setInterval(async () => { if (!document.hidden) { await syncNow(); show(); } }, 5000);
   onSheetClose = () => clearInterval(poll);
-  $('#s-copy').onclick = async () => { try { await navigator.clipboard.writeText(link); toast('Link copied'); } catch { $('#s-link').select(); toast('Press and hold the link to copy it'); } };
   $('[data-done]', sheet).onclick = closeSheet;
   $('#s-off').onclick = async e => {
     const b = e.currentTarget;
@@ -793,20 +885,17 @@ function renderFoods() {
   el.innerHTML = `<h1>Foods</h1><div class="search">${icon('search')}<input class="input" type="search" id="fq" placeholder="Search ${r0(allFoods.length)} foods and brands" aria-label="Search foods" autocomplete="off" enterkeyhint="search" value="${esc(foodQuery)}"></div>
     <div class="foods-actions"><button type="button" class="chip" id="f-new">${icon('plus')}New food</button><button type="button" class="chip" id="f-online">${icon('globe')}Packaged foods</button><button type="button" class="chip" id="f-scan">${icon('scan')}Scan label</button></div><div class="quick brands" role="group" aria-label="Popular brands">${BRANDS.map(b => `<button type="button" class="chip" data-brand="${b}">${b}</button>`).join('')}</div><div id="flist"></div>`;
   const row = f => `<button type="button" class="row" data-id="${esc(f.id)}"><span class="emoji">${emojiOf(f)}</span><span class="t"><b>${esc(f.name)}</b><small class="num">C ${r1(f.n.c)} · F ${r1(f.n.f)} · Fibre ${r1(f.n.b)} g</small></span><span class="end num">${r1(f.n.p)} g protein<small>${r0(f.n.kcal)} kcal</small></span></button>`;
+  const mine = f => `<div class="own">${row(f)}<button type="button" class="icon-btn" data-remove="${esc(f.id)}" aria-label="Remove ${esc(f.name)}">${icon('trash')}</button></div>`;
   const draw = () => {
-    const block = (title, list, extra = '') => list.length ? `<div class="section-head"><h2>${title}</h2>${extra}</div><div class="card list">${list.map(row).join('')}</div>` : '';
+    const block = (title, list, extra = '') => list.length ? `<div class="section-head"><h2>${title}</h2>${extra}</div><div class="card list">${list.map(f => f.custom ? mine(f) : row(f)).join('')}</div>` : '';
     const hits = searchFoods(foodQuery, allFoods, 100).map(m => m.food);
     $$('[data-brand]', el).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.brand === brand)));
     $('#flist').innerHTML = brand ? block(brand === 'Paneer' ? 'Paneer by brand' : brand, ofBrand(brand), '<span class="muted">per 100 g</span>') || '<div class="spin"></div>'
       : foodQuery.trim()
       ? block('Results', hits, '<span class="muted">per 100 g</span>') || `<div class="card empty"><b>No match for “${esc(foodQuery)}”</b>Search packaged foods online, scan the label, or add it as a new food.</div>`
-      : block('My foods', state.custom, '<button type="button" class="link" id="f-edit">Edit</button>') + block('All foods', [...FOODS].sort((a, b) => a.name.localeCompare(b.name)), '<span class="muted">per 100 g</span>');
+      : (state.custom.length ? `<div class="section-head"><h2>My foods</h2><span class="muted">per 100 g</span></div><div class="card list">${state.custom.map(mine).join('')}</div>` : '') + block('All foods', [...FOODS].sort((a, b) => a.name.localeCompare(b.name)), '<span class="muted">per 100 g</span>');
     $$('#flist .row').forEach(b => { b.onclick = () => foodSheet({ food: allFoods.find(f => f.id === b.dataset.id) }); });
-    const edit = $('#f-edit');
-    if (edit) edit.onclick = () => {
-      openSheet('Edit my foods', `<div class="list">${state.custom.map(f => `<button type="button" class="row" style="padding-inline:0" data-id="${esc(f.id)}"><span class="t"><b>${esc(f.name)}</b></span>${icon('right')}</button>`).join('')}</div>`);
-      $$('.row', sheet).forEach(b => { b.onclick = () => customSheet(state.custom.find(f => f.id === b.dataset.id)); });
-    };
+    $$('#flist [data-remove]').forEach(b => { b.onclick = () => removeFood(state.custom.find(f => f.id === b.dataset.remove)); });
   };
   $('#fq').oninput = e => { foodQuery = e.target.value; brand = ''; draw(); };
   $$('[data-brand]', el).forEach(b => { b.onclick = () => { brand = brand === b.dataset.brand ? '' : b.dataset.brand; $('#fq').value = foodQuery = ''; draw(); }; });
@@ -820,24 +909,24 @@ function renderFoods() {
 let metric = 'p', range = 7;
 function renderStats() {
   const today = todayKey(), t = { ...myTargets(), steps: stepGoal() };
-  const days = Array.from({ length: range }, (_, i) => { const key = shift(today, i - range + 1), { entries } = dayOf(key), steps = stepsOf(key); return { key, food: entries.length > 0, logged: metric === 'steps' ? steps > 0 : entries.length > 0, n: { ...sum(entries), steps } }; });
+  const days = Array.from({ length: range }, (_, i) => { const key = shift(today, i - range + 1), { entries } = dayOf(key), steps = stepsOf(key); return { key, target: { ...targetsFor(key), steps: stepGoalFor(key) }, food: entries.length > 0, logged: metric === 'steps' ? steps > 0 : entries.length > 0, n: { ...sum(entries), steps } }; });
   const logged = days.filter(d => d.food), drawn = days.filter(d => d.logged);
   const avg = k => drawn.length ? drawn.reduce((s, d) => s + d.n[k], 0) / drawn.length : 0;
   let streak = 0;
   for (let k = dayOf(today).entries.length ? today : shift(today, -1); dayOf(k).entries.length; k = shift(k, -1)) streak++;
   const u = unitOf(metric), count = v => metric === 'kcal' || metric === 'steps' ? r0(v) : r1(v);
-  const max = Math.max(t[metric], ...days.map(d => d.n[metric])) * 1.12;
+  const max = Math.max(t[metric], ...days.map(d => d.logged ? d.target[metric] : 0), ...days.map(d => d.n[metric])) * 1.12;
   $('#stats').innerHTML = `<h1>Progress</h1>
     <div class="seg" role="group" aria-label="Period">${[7, 30].map(r => `<button type="button" data-r="${r}" aria-pressed="${r === range}">${r} days</button>`).join('')}</div>
     <div class="card chart-card"><div class="quick" style="margin-top:0;margin-bottom:20px" role="group" aria-label="Nutrient">${[...ALL, ['steps', 'Steps']].map(([k, l]) => `<button type="button" class="chip" data-m="${k}" aria-pressed="${k === metric}">${l}</button>`).join('')}</div>
       <div class="figure num"><div><span class="muted">Daily average</span><div class="v">${count(avg(metric))} <small>${u}</small></div></div><span class="muted" style="text-align:right">${drawn.length} of ${range}<br>days logged</span></div>
       <div class="chart"><div class="plot"><div class="goal" style="bottom:${t[metric] / max * 100}%"><em class="num">Target ${r0(t[metric])} ${u}</em></div>${days.map((d, i) => {
     const date = dateOf(d.key), show = range === 7 || (range - 1 - i) % 7 === 0;
-    return `<button type="button" class="col" data-i="${i}" aria-label="${dayName(d.key)}: ${d.logged ? `${count(d.n[metric])} ${u}` : 'nothing logged'}">${d.logged ? `<i style="height:${Math.max(1, d.n[metric] / max * 100)}%;background:var(--${metric})"></i>` : ''}${show ? `<span>${range === 7 ? date.toLocaleDateString('en-GB', { weekday: 'short' }) : date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span>` : ''}</button>`;
+    return `<button type="button" class="col" data-i="${i}" aria-label="${dayName(d.key)}: ${d.logged ? `${count(d.n[metric])} ${u}` : 'nothing logged'}">${d.logged ? `<i style="height:${Math.max(1, d.n[metric] / max * 100)}%;background:var(--${metric})"></i><u style="bottom:${d.target[metric] / max * 100}%"></u>` : ''}${show ? `<span>${range === 7 ? date.toLocaleDateString('en-GB', { weekday: 'short' }) : date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span>` : ''}</button>`;
   }).join('')}</div><div class="tip num" hidden></div></div></div>
-    <div class="tiles">${[['p', 'Protein'], ['b', 'Fibre']].map(([k, l]) => { const hit = logged.filter(d => d.n[k] >= t[k]).length; return `<div class="card macro num"><header>${l} target met${orb(k, k, 'sm')}</header><div class="v">${hit} <small>of ${logged.length} days</small></div></div>`; }).join('')}
-      <div class="card macro num" style="grid-column:1/-1"><header>Logging streak${orb('flame', 'c', 'sm')}</header><div class="v">${streak} <small>day${streak === 1 ? '' : 's'} in a row</small></div></div></div>
-    <details class="card"><summary>Daily history</summary><div class="scroll"><table><thead><tr><th>Day</th>${ALL.map(([k, l]) => `<th>${k === 'kcal' ? 'kcal' : l}</th>`).join('')}<th>Steps</th></tr></thead><tbody>${days.filter(d => d.food || d.n.steps).reverse().map(d => `<tr><td><button type="button" class="link" data-open="${d.key}">${dayName(d.key)}</button></td>${ALL.map(([k]) => `<td>${k === 'kcal' ? r0(d.n[k]) : r1(d.n[k])}</td>`).join('')}<td>${r0(d.n.steps)}</td></tr>`).join('') || '<tr><td colspan="7">Nothing logged in this period</td></tr>'}</tbody></table></div></details>`;
+    <div class="tiles">${[...NUTRIENTS, ['steps', 'Steps']].map(([k, l]) => { const on = k === 'steps' ? days.filter(d => d.n.steps) : logged, hit = on.filter(d => d.n[k] >= d.target[k]).length; return `<div class="card macro num"><header>${l} target met${orb(k, k, 'sm')}</header><div class="v">${hit} <small>of ${on.length} day${on.length === 1 ? '' : 's'}</small></div></div>`; }).join('')}
+      <div class="card macro num"><header>Logging streak${orb('flame', 'c', 'sm')}</header><div class="v">${streak} <small>day${streak === 1 ? '' : 's'} in a row</small></div></div></div>
+    <details class="card"><summary>Daily history</summary><div class="scroll"><table><thead><tr><th>Day</th>${ALL.map(([k, l]) => `<th>${k === 'kcal' ? 'kcal' : l}</th>`).join('')}<th>Steps</th></tr></thead><tbody>${days.filter(d => d.food || d.n.steps).reverse().map(d => `<tr><td><button type="button" class="link" data-open="${d.key}">${dayName(d.key)}</button></td>${ALL.map(([k]) => `<td>${k === 'kcal' ? r0(d.n[k]) : r1(d.n[k])}</td>`).join('')}<td>${r0(d.n.steps)}<small class="of"> / ${r0(d.target.steps)}</small></td></tr>`).join('') || '<tr><td colspan="7">Nothing logged in this period</td></tr>'}</tbody></table></div></details>`;
   const el = $('#stats');
   const keep = fn => { const y = scrollY, x = $('.quick', el).scrollLeft; fn(); renderStats(); scrollTo(0, y); $('.quick', el).scrollLeft = x; };
   $$('[data-r]', el).forEach(b => { b.onclick = () => keep(() => { range = +b.dataset.r; }); });
@@ -847,7 +936,7 @@ function renderStats() {
   $$('.col', el).forEach(c => {
     const on = () => {
       const d = days[c.dataset.i];
-      tip.hidden = false; tip.textContent = `${dayName(d.key)} · ${d.logged ? `${count(d.n[metric])} ${u}` : 'not logged'}`;
+      tip.hidden = false; tip.textContent = `${dayName(d.key)} · ${d.logged ? `${count(d.n[metric])} of ${r0(d.target[metric])} ${u}` : 'not logged'}`;
       const half = tip.offsetWidth / 2;
       tip.style.left = Math.min(Math.max(c.offsetLeft + c.offsetWidth / 2, half), chart.clientWidth - half) + 'px';
     };
@@ -867,13 +956,14 @@ function renderMe() {
   const colors = { name: 'green', gender: 'f', age: 'b', height: 'p', weight: 'c', activity: 'green', goal: 'b' };
   const line = (id, ic, color, title, sub, cls = '') => `<button type="button" class="row ${cls}" id="${id}">${orb(ic, color)}<span class="t"><b>${title}</b><small style="white-space:normal">${sub}</small></span></button>`;
   $('#me').innerHTML = `<h1>Profile</h1><div class="card me-card"><span class="avatar">${p.name ? esc([...p.name][0].toUpperCase()) : icon('user')}</span><div><b>${esc(p.name || 'Your profile')}</b><span class="muted num">BMI ${fmt(Math.round(bmi(p) * 10) / 10)}</span></div></div>
-    <div class="section-head"><h2>Daily targets</h2></div><div class="card plan"><div class="v num">${r0(t.kcal)} <small>kcal</small></div>${quad(t)}</div>${planNote(t)}
-    <div class="card list after">${line('m-steps', 'steps', 'steps', 'Steps', `Goal ${r0(stepGoal())} a day${state.stepKey?.id ? '. Arriving from your iPhone' : ''}`)}</div>
+    <div class="section-head"><h2>Daily targets</h2></div><div class="card plan"><div class="v num">${r0(t.kcal)} <small>kcal</small></div><p class="muted">${t.manual ? `Set by you. Suggested: ${r0(t.auto)} kcal` : 'Suggested from your details'}</p>${quad(t)}<button type="button" class="link" id="m-kcal">${t.manual ? 'Change calories' : 'Set my own calories'}</button></div>${planNote(t)}
+    <div class="card list after">${line('m-steps', 'steps', 'steps', 'Steps', `Goal ${r0(stepGoal())} a day${!state.stepKey?.id ? '' : lastSent() ? '. Arriving from your phone' : '. Automatic steps: waiting for the first count'}`)}</div>
     <div class="section-head"><h2>Your details</h2></div><div class="card list">${Object.entries(STEPS).map(([k, s]) => `<button type="button" class="row" data-step="${k}">${orb(s.icon, colors[k])}<span class="t"><b>${s.label}</b></span><span class="muted num">${esc(value[k])}</span>${icon('right')}</button>`).join('')}</div>
     <div class="section-head"><h2>App and data</h2></div><div class="card list">${cloud.enabled ? account() : ''}${installed() ? '' : line('m-install', 'phone', 'green', 'Install app', 'Full screen, works offline')}${line('m-out', 'out', 'p', 'Save a backup', 'Download everything as one file')}${line('m-in', 'in', 'f', 'Restore a backup', 'Adds it to what is already here')}${line('m-erase', 'trash', 'b', 'Erase everything', 'Deletes your profile and history', 'red')}${cloud.user() ? line('m-logout', 'back', 'f', 'Log out', 'Your food log stays in your account') : ''}</div>
     <input type="file" id="m-file" accept=".json,application/json" hidden><p class="note">${cloud.user() ? 'Your food log is saved in your account and on this device, so it also works offline. Log in with the same Google account on any phone or PC to see it there.' : `Your data is saved only in this browser on this device. ${cloud.enabled ? 'Log in to keep it in your account and see it on your other devices.' : 'It does not sync on its own: to move it to another phone or PC, save a backup here and restore it there.'}`} Food values are typical averages and vary by brand and recipe. Packaged foods come from <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a> (ODbL).</p>`;
   $$('[data-step]', $('#me')).forEach(b => { b.onclick = () => editStep(b.dataset.step); });
   $('#m-steps').onclick = () => stepsSheet();
+  $('#m-kcal').onclick = editCalories;
   if ($('#m-install')) $('#m-install').onclick = install;
   if ($('#m-account')) $('#m-account').onclick = () => { if (cloud.user() && !cloud.user().expired) syncNow(true); else cloud.signIn(); };
   if ($('#m-logout')) $('#m-logout').onclick = logOut;
@@ -901,16 +991,12 @@ function editStep(step) {
   bindStep(sheet, step, d);
   $('form', sheet).onsubmit = e => {
     e.preventDefault();
-    state.profile = { ...d, m: store.stamp(state.profile?.m) };
-    const day = state.days[todayKey()];
-    if (day) setTargets(day);
-    persist(); closeSheet(); render(); toast(step === 'name' ? 'Saved' : 'Saved. Your targets are up to date.');
+    saveProfile(d); closeSheet(); render(); toast(step === 'name' ? 'Saved' : 'Saved. Your targets are up to date.');
   };
 }
 async function install() {
   if (installEvent) { installEvent.prompt(); await installEvent.userChoice; installEvent = null; return; }
-  const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  openSheet('Install app', ios
+  openSheet('Install app', isIPhone()
     ? '<p>1. In Safari, tap the <b>Share</b> button.</p><p class="after">2. Choose <b>Add to Home Screen</b>, then tap <b>Add</b>.</p><p class="note">Do this before you log much food: the Home Screen app keeps its own separate data. ' + (cloud.enabled ? 'Log in there with the same Google account and your food log will appear.' : 'To carry over what you have, save a backup first and restore it there.') + '</p>'
     : '<p>Open your browser’s menu and choose <b>Install app</b> or <b>Add to Home screen</b>. In Chrome and Edge on a PC, there is also an install icon in the address bar.</p>');
 }
@@ -961,7 +1047,7 @@ async function collectSteps() {
   try { rows = await cloud.readSteps(key); } catch (e) { if (e.code === 'denied') return; throw e; } // the link was turned off on another device
   if (!rows.length || state.stepKey?.id !== key) return;
   const next = structuredClone(state);
-  if (store.addSteps(next, rows.map(r => ({ key: keyOf(new Date(r.at)), n: r.n })))) { takeSynced(next); await cloud.sync(() => state, takeSynced); }
+  if (store.addSteps(next, rows)) { for (const key of new Set(rows.map(r => r.key))) if (next.days[key]?.steps) keepStepTarget(next.days[key], key); takeSynced(next); await cloud.sync(() => state, takeSynced); }
   await cloud.clearSteps(rows);
 }
 function syncSoon() { if (cloud.user()) { clearTimeout(syncTimer); syncTimer = setTimeout(syncNow, 1200); } }

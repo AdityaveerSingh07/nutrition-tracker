@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/core.test.js tests/store.test.js tests/label.test.js tests/release.test.js tests/steps.test.js tests/products.test.js",
+    "test": "node --test tests/core.test.js tests/store.test.js tests/label.test.js tests/ocr.test.js tests/release.test.js tests/steps.test.js tests/products.test.js",
     "start": "python -m http.server 8080",
     "stamp": "node stamp.js"
   }

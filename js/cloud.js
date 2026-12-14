@@ -1,6 +1,6 @@
 // Google login and sync, using Firebase's web APIs directly (no SDK needed).
 import { CLOUD } from './cloud-config.js';
-import { canon, fromDoc, merge, toDocs } from './store.js';
+import { canon, fromDoc, merge, readCount, toDocs } from './store.js';
 
 const KEY = 'nutrilog.account', OAUTH = 'nutrilog.oauth';
 export const enabled = !!CLOUD;
@@ -165,10 +165,10 @@ export async function connectSteps() {
   await firestore(`/stepkeys?documentId=${key}`, { fields: { uid: { stringValue: account.uid } } });
   return key;
 }
-/** Counts waiting to be collected: [{ doc, at, n }]. */
+/** Counts waiting to be collected: [{ doc, key: day, n }]. */
 export async function readSteps(key) {
   const { documents = [] } = await firestore(`/stepkeys/${key}/in?pageSize=300`, null, 'GET') || {};
-  return documents.map(d => ({ doc: d.name, at: Date.parse(d.createTime), n: parseFloat(decodeURIComponent(d.name.split('/').pop()).replace(/[,\s]/g, '')) || 0 }));
+  return documents.map(d => ({ doc: d.name, ...readCount(decodeURIComponent(d.name.split('/').pop()), Date.parse(d.createTime)) }));
 }
 const remove = docs => docs.length && firestore(':commit', { writes: docs.map(d => ({ delete: d })) });
 export const clearSteps = rows => remove(rows.map(r => r.doc));

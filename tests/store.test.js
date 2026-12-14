@@ -50,3 +50,8 @@ test('restoring a backup adds back deleted food and keeps current food', () => {
   assert.equal(ids(r), 'b,a'); assert.equal(r.days[D].entries.find(x => x.id === 'b').grams, 99); assert.equal(r.profile.name, 'Now');
   assert.equal(merge(r, now).days[D].entries.length, 2);
 });
+test('own calories are kept, and only within safe limits', () => {
+  const p = { gender: 'male', age: 25, ft: 5, inch: 9, kg: 70, activity: 'light', goal: 'lose', m: 1 }, goal = kcalGoal => clean({ profile: { ...p, kcalGoal } }).profile.kcalGoal;
+  assert.equal(goal(1850), 1850); assert.equal(goal(20), 1000); assert.equal(goal(99999), 6000);
+  for (const x of [undefined, null, 0, 'abc', NaN]) assert.ok(!('kcalGoal' in clean({ profile: { ...p, kcalGoal: x } }).profile), String(x));
+});

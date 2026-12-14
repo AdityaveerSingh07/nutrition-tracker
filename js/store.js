@@ -27,6 +27,7 @@ function cleanProfile(p) {
     age: Math.round(clamp(p.age, 13, 100, 25)), ft: Math.round(clamp(p.ft, 3, 7, 5)), inch: Math.round(clamp(p.inch, 0, 11, 6)), kg: clamp(p.kg, 25, 250, 65),
     activity: oneOf(p.activity, ['sedentary', 'light', 'moderate', 'high'], 'light'), goal: oneOf(p.goal, ['lose', 'maintain', 'gain'], 'maintain'),
     m: time(p.m), ...(p.stepGoal ? { stepGoal: Math.round(clamp(p.stepGoal, 1000, 50000, 8000)) } : {}),
+    ...(p.kcalGoal > 0 ? { kcalGoal: Math.round(clamp(p.kcalGoal, 1000, 6000, 2000)) } : {}), // the person's own calorie target
   };
 }
 // src: 'health' (sent by the phone), 'live' (counted while the app was open) or 'typed'
@@ -34,7 +35,7 @@ const cleanSteps = s => ({ n: Math.round(n0(s.n, 2e5)), src: oneOf(s.src, ['heal
 const cleanEntry = e => ({ id: str(e.id, 40) || uid(), t: time(e.t), m: time(e.m ?? e.t), foodId: str(e.foodId, 80), name: str(e.name, 80), cat: str(e.cat, 12), grams: n0(e.grams), label: str(e.label, 30), n: nutrients(e.n) });
 const cleanDay = d => ({
   entries: (Array.isArray(d?.entries) ? d.entries : []).filter(e => e && typeof e === 'object').map(cleanEntry),
-  gone: times(d?.gone), targets: d?.targets ? { ...nutrients(d.targets), m: time(d.targets.m) } : null,
+  gone: times(d?.gone), targets: d?.targets ? { ...nutrients(d.targets), ...(n0(d.targets.steps) ? { steps: Math.round(clamp(d.targets.steps, 1000, 50000, 8000)) } : {}), m: time(d.targets.m) } : null,
   ...(d?.steps && typeof d.steps === 'object' ? { steps: cleanSteps(d.steps) } : {}),
 });
 const cleanFood = f => ({ id: str(f.id, 80), name: str(f.name, 80), cat: 'custom', custom: true, aliases: [], n: nutrients(f.n), units: Object.fromEntries(['piece', 'serving'].filter(u => n0(f.units?.[u])).map(u => [u, n0(f.units[u], 5000)])), m: time(f.m) });
@@ -131,6 +132,17 @@ export function restore(current, raw) {
   for (const f of inc.custom) if (!ids.has(f.id)) { out.custom.push({ ...f, m: stamp(out.customGone[f.id]) }); delete out.customGone[f.id]; }
   for (const [q, c] of Object.entries(inc.choices)) out.choices[q] ||= { id: c.id, m: stamp() };
   return out;
+}
+
+const dayKey = t => { const d = new Date(t), two = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`; };
+/**
+ * Understands one sent count. An iPhone sends only the number ("6,543"), which belongs to the day it arrived.
+ * The Android app adds the day ("6543d20261215"), believed only if it is within two days of arriving.
+ */
+export function readCount(text, at) {
+  const [, n, y, m, d] = /^([\d.,\s]+)(?:d(\d{4})(\d\d)(\d\d))?/.exec(text) || [];
+  const sent = y && `${y}-${m}-${d}`, near = sent && [-2, -1, 0, 1].some(x => dayKey(at + x * 864e5) === sent);
+  return { key: near ? sent : dayKey(at), n: sent && !near ? 0 : parseFloat((n || '').replace(/[,\s]/g, '')) || 0 };
 }
 
 /** Adds step counts sent by the phone: [{ key: day, n }]. They can only raise a day's count, so a late or partial one does no harm. */

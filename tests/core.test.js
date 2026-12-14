@@ -84,3 +84,20 @@ test('targets', () => {
   }
   assert.ok(targets({ gender: 'male', age: 15, ft: 5, inch: 5, kg: 60, activity: 'light', goal: 'lose' }).noDeficit);
 });
+
+test('own calories: protein first, then carbs, then fat, then fibre', () => {
+  const me = { gender: 'male', age: 25, ft: 5, inch: 9, kg: 70, activity: 'moderate', goal: 'maintain' };
+  assert.ok(!targets(me).manual);
+  for (const gender of ['male', 'female', 'other']) for (const kg of [35, 70, 180]) for (let kcalGoal = 1000; kcalGoal <= 6000; kcalGoal += 37) {
+    const t = targets({ ...me, gender, kg, kcalGoal });
+    assert.equal(t.kcal, kcalGoal);
+    assert.ok(Math.abs(t.p * 4 + t.c * 4 + t.f * 9 - kcalGoal) <= 4, JSON.stringify(t));
+    const share = (g, e) => g * e / kcalGoal;
+    assert.ok(share(t.p, 4) > .145 && share(t.p, 4) < .355 && share(t.f, 9) > .19 && share(t.f, 9) < .305 && share(t.c, 4) > .44 && share(t.c, 4) < .56, JSON.stringify(t));
+    assert.equal(t.b, Math.round(kcalGoal * .014));
+  }
+  // Fewer calories take from carbs and fat before protein.
+  const high = targets({ ...me, kcalGoal: 2600 }), low = targets({ ...me, kcalGoal: 1800 });
+  assert.equal(low.p, high.p); assert.ok(low.c < high.c && low.f < high.f);
+  assert.ok(targets({ ...me, kcalGoal: 1200 }).low && !high.low);
+});

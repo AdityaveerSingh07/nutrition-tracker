@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="receiver">https://firestore.googleapis.com/v1/projects/nutrilog-a395f/databases/(default)/documents/stepkeys/</string>
+  <string name="site">https://adityaveersingh07.github.io/nutrition-tracker/</string>
+  <string name="maker"></string> <!-- tests set this to see the advice for a phone brand -->
+  <style name="App" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+    <item name="android:windowBackground">@color/bg</item>
+    <item name="android:statusBarColor">@color/bg</item>
+    <item name="android:navigationBarColor">@color/bg</item>
+    <item name="android:windowLightStatusBar">true</item>
+    <item name="android:forceDarkAllowed">false</item>
+  </style>
+  <color name="bg">#eef6ef</color>
+</resources>
